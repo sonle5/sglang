@@ -1,0 +1,41 @@
+{
+  "adopted": {},
+  "attempt": "2cbb65d9fbba4f92b808b7d057469a7d",
+  "attn_tp_rank": 0,
+  "baseline": true,
+  "drain": {},
+  "job": "restore-A0",
+  "leader_count": 2,
+  "leader_rank": 0,
+  "modules": {},
+  "pid": 232,
+  "rank": 0,
+  "recapture_roles": [],
+  "recaptured": [],
+  "restore": true,
+  "schema_version": "nexusprof.sglang_engine_control.v3",
+  "seconds": {
+    "recapture": 0.0,
+    "recapture_by_role": {},
+    "swap": 0.0
+  },
+  "status": "reloaded",
+  "swapped": {},
+  "topology": {
+    "attn_dp_size": 2,
+    "attn_tp_size": 1,
+    "control_rpc_fanout": 2,
+    "dp_attention_local_control_broadcast": true,
+    "dp_size": 1,
+    "draft_runners": 1,
+    "dspark": true,
+    "global_dp_size": 2,
+    "global_rank_count": 2,
+    "kind": "colocated_dp2_tp2_dspark",
+    "nnodes": 1,
+    "pp_size": 1,
+    "tokenizer_worker_num": 2,
+    "tp_size": 2
+  },
+  "tp_rank": 0
+}

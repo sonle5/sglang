@@ -1,0 +1,1038 @@
+"""The forward swap, restore and recapture on every rank (l.356-357, Fig. 3).
+
+Fakes stand in for SGLang's scheduler and graph modules the way nexusprof's
+own suite does (tests/test_sglang_engine_control.py there). The candidate is
+the retained DSv4.1 identity forward (dsv41_r40), and the DSpark DP2 records
+are the alpha A2 run's own rank files.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from compiler_adapter import (
+    constants,
+    errors,
+    graphs,
+    kv_pool,
+    plugin,
+    progress,
+    records,
+)
+from compiler_adapter import forward as forward_module
+from compiler_adapter import hot_reload as hot_reload_module
+from compiler_adapter import request as request_module
+from compiler_adapter import topology as topology_module
+
+FIXTURES = Path(__file__).parent / "fixtures"
+A2 = FIXTURES / "engine_control" / "a2_pr2128_alpha_20261110T033303Z"
+
+
+@pytest.fixture(autouse=True)
+def sglang_graph_modules(monkeypatch):
+    """SGLang's graph setup and draft contexts, reduced to what is called."""
+    calls = []
+
+    def module(name, **attributes):
+        value = ModuleType(name)
+        value.__path__ = []
+        value.__dict__.update(attributes)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    for parent in ("sglang", "sglang.srt", "sglang.srt.model_executor",
+                   "sglang.srt.model_executor.model_runner_components",
+                   "sglang.srt.model_executor.runner_utils",
+                   "sglang.srt.speculative"):
+        if parent not in sys.modules:
+            module(parent)
+
+    def drop(*, decode_runner, eager_runner):
+        if decode_runner is not None and decode_runner is not eager_runner:
+            decode_runner.backend.cleanup()
+
+    module("sglang.srt.model_executor.model_runner_components"
+           ".cuda_graph_setup",
+           drop_elastic_cuda_graph_state=drop,
+           refresh_deep_gemm_layout_memory_budget=(
+               lambda runner: runner.calls.append("refresh_budget")))
+    module("sglang.srt.model_executor.runner_utils.pool",
+           get_global_graph_memory_pool=lambda: None,
+           set_global_graph_memory_pool=lambda value: None)
+
+    class Context:
+        def __enter__(self):
+            calls.append("enter_pp")
+
+        def __exit__(self, *args):
+            calls.append("exit_pp")
+
+    module("sglang.srt.speculative.spec_utils",
+           draft_pp_context=Context)
+    yield calls
+
+
+class FakeRunner:
+    def __init__(self, calls):
+        self.calls = calls
+        self._kernel_warmed_up = True
+        self.eager_runner = object()
+        self.decode_cuda_graph_runner = self._graph()
+        self.prefill_cuda_graph_runner = self.eager_runner
+
+    def _graph(self):
+        return SimpleNamespace(backend=SimpleNamespace(
+            cleanup=lambda: self.calls.append("release_decode")))
+
+    def recapture_decode_cuda_graph(self):
+        assert not self._kernel_warmed_up
+        self.calls.append("recapture_decode")
+        self.decode_cuda_graph_runner = self._graph()
+
+
+class Model:
+    """A served model whose class defines ``forward``."""
+
+    def __init__(self):
+        self.calls = []
+
+    def forward(self, input_ids, positions, forward_batch,
+                input_embeds=None, pp_proxy_tensors=None):
+        self.calls.append(input_ids)
+        return ("stock", input_ids)
+
+
+def _scheduler(calls, *, speculative=False):
+    """A scheduler; ``speculative`` adds a draft worker whose runner SGLang
+    reports through ``weight_update_runners`` (any speculative algorithm)."""
+    runner = FakeRunner(calls)
+    runner.model = Model()
+    scheduler = SimpleNamespace(
+        tp_worker=SimpleNamespace(model_runner=runner,
+                                  model_runner_list=[runner]),
+        spec_algorithm=SimpleNamespace(is_none=lambda: not speculative),
+        draft_worker=None,
+    )
+    if speculative:
+        draft = FakeRunner(calls)
+        draft.token_to_kv_pool = object()
+        scheduler.draft_worker = SimpleNamespace(
+            weight_update_runners=lambda: [("draft", draft)])
+    return scheduler
+
+
+def _a2_parallel():
+    return SimpleNamespace(
+        tp_size=2, attn_tp_size=1, attn_dp_size=2, attn_dp_enabled=True,
+        dp_size=1, pp_size=1, nnodes=1,
+        enable_dp_attention_local_control_broadcast=True)
+
+
+def _stage_identity_forward(root: Path) -> tuple[str, str]:
+    relative = "candidates/dsv41_identity_forward.py"
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = (FIXTURES / "dsv41_r40" / "dsv41_identity_forward.py")
+    target.write_bytes(source.read_bytes())
+    return relative, hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def _lockstep(peers: int):
+    """A gather in which ``peers`` other ranks reported what this one did."""
+    def gather(value):
+        return [value] + [
+            dict(value, rank=rank) if isinstance(value, dict) else value
+            for rank in range(1, peers + 1)]
+    return gather
+
+
+def _reload(scheduler, root, *, job, gather=None, **request):
+    return hot_reload_module.hot_reload(
+        scheduler, job=job, attempt="a1", output_dir=root,
+        allowed=("sglang.srt.models",), rank=0,
+        gather=gather or _lockstep(0), stop_engine=lambda: None, **request)
+
+
+def test_the_dsv41_identity_forward_swaps_and_restores_the_bound_baseline(
+        tmp_path):
+    calls = []
+    scheduler = _scheduler(calls)
+    model = scheduler.tp_worker.model_runner.model
+    forward, digest = _stage_identity_forward(tmp_path)
+
+    record = _reload(scheduler, tmp_path, job="candidate-b1",
+                     forward=forward, forward_sha256=digest)
+
+    assert record["status"] == "reloaded"
+    assert record["forward"] == {
+        "path": forward, "sha256": digest, "installed": True}
+    assert "forward" in vars(model)
+    assert model.forward(1, 2, 3) == ("stock", 1)
+    assert calls.count("recapture_decode") == 1
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert restored["status"] == "reloaded"
+    assert restored["forward"]["restored"] is True
+    assert "forward" not in vars(model)
+    assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+    assert calls.count("recapture_decode") == 2
+    written = json.loads(
+        (tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
+    assert written["status"] == "reloaded"
+
+
+def test_the_stock_forward_is_the_class_forward_on_every_rank(tmp_path):
+    """The null candidate (l.356-357): same code, its own function object."""
+    calls = []
+    scheduler = _scheduler(calls)
+    model = scheduler.tp_worker.model_runner.model
+
+    record = _reload(scheduler, tmp_path, job="null-1", stock_forward=True,
+                     gather=_lockstep(3))
+
+    assert record["forward"]["sha256"] == forward_module.stock_forward_digest(
+        Model())
+    assert record["forward"]["path"].endswith("Model.forward")
+    assert model.forward.__func__ is not Model.forward
+    assert model.forward.__func__.__code__ is Model.forward.__code__
+    assert [status["rank"] for status in record["recapture_group"]] == [
+        0, 1, 2, 3]
+    _reload(scheduler, tmp_path, job="restore-null-1", restore=True)
+    assert "forward" not in vars(model)
+
+
+def test_a_rank_that_disagrees_on_the_forward_undoes_every_swap(tmp_path):
+    calls = []
+    scheduler = _scheduler(calls)
+    model = scheduler.tp_worker.model_runner.model
+    forward, digest = _stage_identity_forward(tmp_path)
+
+    def gather(value):
+        peer = dict(value, rank=1)
+        if value.get("stage") == "swap":
+            peer["forward_installed"] = False
+        return [value, peer]
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest, gather=gather)
+
+    assert "forward" not in vars(model)
+    assert "recapture_decode" not in calls
+
+
+def test_a_forward_whose_digest_differs_is_refused_before_the_swap(tmp_path):
+    scheduler = _scheduler([])
+    forward, _ = _stage_identity_forward(tmp_path)
+
+    with pytest.raises(RuntimeError, match="prepare failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256="0" * 64)
+
+    record = json.loads(
+        (tmp_path / "candidate-b1" / "a1" / "rank-0.json").read_text())
+    assert "forward source is" in record["ranks_failed"]["0"]
+
+
+def test_a_failed_recapture_stops_the_engine_and_says_so(tmp_path):
+    calls = []
+    scheduler = _scheduler(calls)
+    runner = scheduler.tp_worker.model_runner
+    runner.recapture_decode_cuda_graph = lambda: (_ for _ in ()).throw(
+        RuntimeError("capture broke"))
+    stopped = []
+
+    with pytest.raises(RuntimeError, match="recapture failed"):
+        hot_reload_module.hot_reload(
+            scheduler, job="null-1", attempt="a1", output_dir=tmp_path,
+            allowed=("x",), rank=0, gather=_lockstep(0),
+            stock_forward=True, stop_engine=lambda: stopped.append(True),
+            stop_pid=None)
+
+    record = json.loads(
+        (tmp_path / "null-1" / "a1" / "rank-0.json").read_text())
+    assert stopped == [True]
+    assert record["status"] == "recapture failed; engine stopped"
+    assert "capture broke" in record["ranks_failed"]["0"]
+
+
+def test_a_speculative_engine_recaptures_its_target_graphs_like_the_a2_ranks(
+        tmp_path, sglang_graph_modules):
+    """The A2 alpha run (DP2 TP2, speculative, two tokenizer workers).
+
+    l.357, Fig. 3 l.470-474: the swap replaces the target model's forward,
+    so recapture covers the graphs that run it, under any speculative
+    algorithm (#19)."""
+    calls = []
+    scheduler = _scheduler(calls, speculative=True)
+    draft = scheduler.draft_worker.weight_update_runners()[0][1]
+    draft_graph = draft.decode_cuda_graph_runner
+    topology = topology_module.engine_topology(
+        scheduler, _a2_parallel(), tokenizer_workers=2)
+    recorded = [json.loads((A2 / f"rank-{rank}.json").read_text())
+                for rank in (0, 1)]
+
+    counts = ("global_rank_count", "global_dp_size", "control_rpc_fanout",
+              "tokenizer_worker_num", "attn_dp_size", "tp_size",
+              "draft_runners")
+    assert {key: topology[key] for key in counts} == {
+        key: recorded[0]["topology"][key] for key in counts}
+    assert topology["speculative"] is True
+    assert topology["kind"] == "colocated_attention_dp"
+
+    record = _reload(scheduler, tmp_path, job="null-1", stock_forward=True,
+                     recapture_roles=("target_verify",), topology=topology,
+                     leader_count=2, gather=_lockstep(1))
+
+    assert record["recaptured"] == ["target_verify"]
+    assert record["recapture_phases"] == ["target:0:decode"]
+    assert calls.count("recapture_decode") == 1
+    assert draft.decode_cuda_graph_runner is draft_graph
+    assert sglang_graph_modules == []
+    assert record["kv_pools"]["before"] == record["kv_pools"]["after"]
+    assert set(record["kv_pools"]["before"]) == {
+        "target_pool", "target_allocator", "draft_pool", "draft_allocator",
+        "shared_target_pool", "shared_target_allocator"}
+
+
+def test_any_speculative_algorithm_is_accepted_and_draft_roles_are_unknown(
+        tmp_path):
+    """Neither the algorithm nor a draft role is named in the engine control:
+    the candidate replaces the target forward only (l.357; R3, R4)."""
+    scheduler = _scheduler([], speculative=True)
+    scheduler.spec_algorithm.is_dspark = lambda: False
+
+    assert graphs._resolve_recapture_roles(scheduler, None) == (
+        "target_decode", "target_verify")
+    for role in ("dspark_draft_decode", "dspark_draft_prefill",
+                 "dflash_draft_decode"):
+        with pytest.raises(errors.Refused, match="unknown recapture roles"):
+            graphs._resolve_recapture_roles(scheduler, (role,))
+
+
+def test_the_kv_snapshot_reads_the_draft_runner_sglang_reports():
+    """A draft recapture replacing target-shared KV storage is caught only
+    if the snapshot sees the draft runner's pool (#19: no algorithm name)."""
+    scheduler = _scheduler([], speculative=True)
+    target = scheduler.tp_worker.model_runner
+    draft = scheduler.draft_worker.weight_update_runners()[0][1]
+    target.token_to_kv_pool = draft.token_to_kv_pool
+
+    snapshot = kv_pool.kv_pool_snapshot(scheduler)
+
+    assert snapshot["shared_target_pool"] is True
+    assert snapshot["draft_pool"]["object_id"] == id(draft.token_to_kv_pool)
+
+
+def test_a_speculative_decode_role_needs_its_verify_role():
+    """Under speculative decoding one graph owner serves decode and verify."""
+    scheduler = _scheduler([], speculative=True)
+
+    with pytest.raises(errors.Refused, match="requires explicit target_verify"):
+        graphs._resolve_recapture_roles(scheduler, ("target_decode",))
+    assert graphs._resolve_recapture_roles(
+        _scheduler([]), ("target_decode",)) == ("target_decode",)
+
+
+def test_dropping_the_target_graph_keeps_the_draft_graph_a_pool_owner():
+    """A draft graph that shares the graph pool keeps the pool alive while
+    the target's decode graph is released (SGLang's single global pool)."""
+    scheduler = _scheduler([], speculative=True)
+    draft = scheduler.draft_worker.weight_update_runners()[0][1]
+
+    owners = graphs._scheduler_pool_owners(
+        scheduler, {"target_decode", "target_verify"})
+
+    assert owners == [draft.decode_cuda_graph_runner]
+
+
+def test_the_a2_opening_restore_is_the_served_baseline(tmp_path):
+    """A restore before any swap answers ``baseline`` and no collective."""
+    scheduler = _scheduler([])
+    gathered = []
+
+    record = _reload(scheduler, tmp_path, job="restore-A0", restore=True,
+                     gather=lambda value: gathered.append(value) or [value])
+
+    recorded = json.loads((A2 / "rank-0.json").read_text())
+    assert gathered == []
+    for key in ("status", "baseline", "restore", "recaptured", "seconds"):
+        assert record[key] == recorded[key]
+
+
+@pytest.mark.parametrize("body, message", [
+    ({"job": "j", "forward": "/tmp/f.py", "forward_sha256": "0" * 64},
+     "relative"),
+    ({"job": "j", "forward": "../f.py", "forward_sha256": "0" * 64},
+     "relative"),
+    ({"job": "j", "modules": {"m": "0" * 64}}, "unknown keys: modules"),
+    ({"job": "j", "stock_forward": True, "restore": True}, "takes no"),
+    ({"job": "j"}, "names a forward"),
+])
+def test_the_route_takes_one_forward_and_nothing_else(body, message):
+    with pytest.raises(ValueError, match=message):
+        request_module.parse_request(body)
+
+
+def test_the_route_reads_a_forward_a_stock_forward_and_a_restore():
+    digest = "a" * 64
+    assert request_module.parse_request({
+        "job": "c", "forward": "f.py", "forward_sha256": digest,
+        "recapture_roles": ["target_verify", "target_decode"]}) == (
+        "c", "f.py", digest, False, ("target_decode", "target_verify"))
+    assert request_module.parse_request({"job": "n", "stock_forward": True}) == (
+        "n", None, None, False, None)
+    assert request_module.parse_request({"job": "r", "restore": True}) == (
+        "r", None, None, True, None)
+
+
+def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
+    """install() registers the hook that binds the RPC on each scheduler."""
+    hooks, reloads = {}, []
+    registry = SimpleNamespace(
+        register=lambda target, hook, kind: hooks.setdefault(target, hook))
+    distributed = ModuleType("torch.distributed")
+    distributed.get_world_size = lambda *, group: 1
+    distributed.get_rank = lambda *, group: 0
+    torch = ModuleType("torch")
+    torch.distributed = distributed
+    modules = {
+        "torch": torch, "torch.distributed": distributed,
+        "sglang.srt.plugins": ModuleType("sglang.srt.plugins"),
+        "sglang.srt.plugins.hook_registry": SimpleNamespace(
+            HookRegistry=registry,
+            HookType=SimpleNamespace(AFTER="after", BEFORE="before")),
+        "sglang.srt.runtime_context": SimpleNamespace(
+            get_parallel=lambda: SimpleNamespace(
+                tp_size=1, attn_tp_size=1, attn_dp_size=1, dp_size=1,
+                pp_size=1, nnodes=1),
+            get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1)),
+    }
+    scheduler = _scheduler([])
+    scheduler.tp_cpu_group = object()
+    scheduler.forward_ct = 0
+    scheduler.run_batch = lambda batch: batch
+    scheduler.on_idle = lambda: None
+    with patch.dict(sys.modules, modules), \
+            patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}), \
+            patch.object(plugin, "_installed", False), \
+            patch.object(plugin, "_announce_control_identity",
+                         lambda *args, **kwargs: None), \
+            patch.object(plugin, "hot_reload",
+                         lambda *args, **kwargs: reloads.append(kwargs)):
+        plugin.install()
+        hooks[constants._SCHEDULER_INIT_TARGET](None, scheduler)
+        getattr(scheduler, constants.RPC_METHOD)(
+            job="null-1", attempt="a1", stock_forward=True)
+
+    [call] = reloads
+    assert call["stock_forward"] is True
+    assert call["job"] == "null-1"
+    assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
+
+
+ALPHA_RESTORE = (FIXTURES / "tiers_alpha_20261121" / "engines" / "dsv41"
+                 / "jobs" / "job-fef8c9c033cf45e995acbd04ce910c5c"
+                 / "result.json")
+
+
+def _ack(output_dir, rank):
+    """Rank ``rank``'s step loop publishing its ack, as _write_step_progress
+    does after each step."""
+    ack = progress._pending_prepare(SimpleNamespace(), output_dir)
+    records._write_record(output_dir / "progress" / f"rank-{rank}.json",
+                          {"rank": rank, "prepared": ack})
+
+
+def test_prepare_commits_only_when_every_rank_acked(tmp_path):
+    """l.356-357, Fig. 3: the swap is a collective on every rank. Alpha's
+    fast-tier restore prepared ranks 0-3 before committing; with rank 3
+    silent the owner refuses before sending anything."""
+    restore = json.loads(ALPHA_RESTORE.read_text())["restore"]
+    op, ranks = restore["prepared"]["op"], restore["expected_ranks"]
+    assert restore["prepared"]["prepared"] == ranks == [0, 1, 2, 3]
+    progress.request_prepare(tmp_path, op)
+    for rank in ranks[:-1]:
+        _ack(tmp_path, rank)
+    with pytest.raises(errors.ControlRefusal,
+                       match=r"ranks \[3\] of \[0, 1, 2, 3\] did not"):
+        progress.await_prepared(tmp_path, ranks, op, timeout_seconds=0,
+                               sleep=lambda _: None)
+    _ack(tmp_path, ranks[-1])
+    assert progress.await_prepared(
+        tmp_path, ranks, op, timeout_seconds=0,
+        sleep=lambda _: None) == restore["prepared"]
+
+
+class Attention:
+    def __init__(self):
+        self.alt_streams = None
+        self.scale = 1.0
+        self._forward_hooks = {}
+
+
+class Layered(Model):
+    """A served model with a submodule, as ``torch.nn.Module`` lists it."""
+
+    def __init__(self):
+        super().__init__()
+        self.self_attn = Attention()
+
+    def named_modules(self):
+        return [("", self), ("self_attn", self.self_attn)]
+
+
+LEAKY_FORWARD = '''\
+import sys
+
+library = sys.modules["nexus_test_fused_moe"]
+stock_cfgs = library.get_2stage_cfgs
+
+
+def tuned_cfgs(*args):
+    return ("tuned",) + stock_cfgs(*args)
+
+
+library.get_2stage_cfgs = tuned_cfgs
+library.cfg_2stages = {"tuned": 1}
+library.added_by_candidate = True
+library.inner = sys.modules["nexus_test_inner"] = type(sys)("replaced")
+import nexus_test_first_import
+nexus_test_first_import.patched = True
+
+
+def forward(self, *args, **kwargs):
+    self.self_attn.alt_streams = ("stream-1", "stream-2")
+    self.self_attn.bound = True
+    self.self_attn._forward_hooks["candidate"] = print
+    self.self_attn.scale = float("1.0")
+    type(self.self_attn).fused = True
+    return type(self).forward(self, *args, **kwargs)
+'''
+
+
+def test_a_restore_returns_what_the_candidate_set_outside_its_forward(
+        tmp_path, monkeypatch):
+    """Fig. 3 l.473-479: restore, unload modules, recapture (#243). The
+    stage-2 candidates bound ``self_attn.alt_streams`` and wrapped aiter's
+    ``get_2stage_cfgs``; the restore leaves neither, and says which it
+    returned."""
+    library = ModuleType("nexus_test_fused_moe")
+
+    def get_2stage_cfgs(*args):
+        return ("stock",)
+
+    library.get_2stage_cfgs = get_2stage_cfgs
+    library.cfg_2stages = None
+    library.inner = inner = ModuleType("nexus_test_inner")
+    monkeypatch.setitem(sys.modules, library.__name__, library)
+    monkeypatch.setitem(sys.modules, inner.__name__, inner)
+    monkeypatch.delattr(Attention, "fused", raising=False)
+    scheduler, model, relative, digest = _leaky_candidate(tmp_path, monkeypatch)
+    scale = model.self_attn.scale
+
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=relative,
+            forward_sha256=digest)
+    assert library.get_2stage_cfgs() == ("tuned", "stock")
+    model.forward(1, 2, 3)
+    assert model.self_attn.alt_streams == ("stream-1", "stream-2")
+    assert model.self_attn.scale == scale
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert library.get_2stage_cfgs is get_2stage_cfgs
+    assert library.cfg_2stages is None
+    # #246 re-review N1: a module value rebound and a module replaced in
+    # sys.modules are put back. N3: names added to a module or to
+    # sys.modules are kept and named, since the engine's runtime adds them
+    # too; a first import stays loaded (#247).
+    assert library.inner is inner
+    assert sys.modules["nexus_test_inner"] is inner
+    assert library.added_by_candidate is True
+    assert "nexus_test_first_import" in sys.modules
+    assert model.self_attn.alt_streams is None
+    assert model.self_attn.scale is scale
+    assert model.self_attn._forward_hooks == {}
+    assert not hasattr(Attention, "fused")
+    assert "bound" not in vars(model.self_attn)
+    assert "forward" not in vars(model)
+    assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+    # #247 (b): the stock forward's call log is held by the model, so the
+    # call the candidate served is returned with it.
+    assert sorted(restored["forward"]["boot_state_returned"]) == sorted([
+        "model.calls.0",
+        "model.self_attn._forward_hooks.candidate",
+        "model.self_attn.alt_streams", "model.self_attn.bound",
+        "model.self_attn.scale",
+        f"{__name__}.Attention.fused",
+        "nexus_test_fused_moe.cfg_2stages",
+        "nexus_test_fused_moe.get_2stage_cfgs",
+        "nexus_test_fused_moe.inner",
+        "sys.modules.nexus_test_inner"])
+    kept = restored["forward"]["boot_state_kept"]
+    assert {"nexus_test_fused_moe.added_by_candidate",
+            "sys.modules.nexus_test_first_import"} <= set(kept)
+
+
+def test_a_restore_keeps_what_the_engine_added_while_the_candidate_served(
+        tmp_path, monkeypatch):
+    """#246 re-review N3: the engine's runtime adds module globals (a
+    ``torch.compile`` recompile's ``__compiled_fn_*``) and first-imports
+    modules (one registering a torch library cannot be imported twice)
+    while a candidate serves. The restore keeps both, so the engine's next
+    call and import still work."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "nexus_test_engine_ops.py").write_text(
+        "import sys\n"
+        "registered = sys.modules['nexus_test_registry']\n"
+        "if 'ops' in registered.done:\n"
+        "    raise RuntimeError('Only a single TORCH_LIBRARY can be used')\n"
+        "registered.done.add('ops')\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "lib"))
+    monkeypatch.delitem(sys.modules, "nexus_test_engine_ops", raising=False)
+    registry = ModuleType("nexus_test_registry")
+    registry.done = set()  # held state, as torch keeps its libraries
+    helper = ModuleType("nexus_test_engine_helper")
+    helper.compiled = lambda: helper.__compiled_fn_3()
+    monkeypatch.setitem(sys.modules, registry.__name__, registry)
+    monkeypatch.setitem(sys.modules, helper.__name__, helper)
+    scheduler = _scheduler([])
+    forward, digest = _stage_identity_forward(tmp_path)
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+    helper.__compiled_fn_3 = lambda: "recompiled"
+    import nexus_test_engine_ops  # noqa: F401
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert helper.compiled() == "recompiled"
+    import nexus_test_engine_ops  # noqa: F401,F811
+    assert restored["forward"]["boot_state_returned"] == []
+    assert {"nexus_test_engine_helper.__compiled_fn_3",
+            "sys.modules.nexus_test_engine_ops"} <= set(
+                restored["forward"]["boot_state_kept"])
+
+
+def _leaky_candidate(root, monkeypatch):
+    (root / "lib").mkdir()
+    (root / "lib" / "nexus_test_first_import.py").write_text("")
+    monkeypatch.syspath_prepend(str(root / "lib"))
+    monkeypatch.delitem(sys.modules, "nexus_test_first_import", raising=False)
+    monkeypatch.setitem(sys.modules, "nexus_test_inner",
+                        sys.modules.get("nexus_test_inner",
+                                        ModuleType("nexus_test_inner")))
+    scheduler = _scheduler([])
+    model = scheduler.tp_worker.model_runner.model = Layered()
+    relative = "candidates/leaky.py"
+    (root / "candidates").mkdir()
+    (root / relative).write_text(LEAKY_FORWARD)
+    digest = hashlib.sha256((root / relative).read_bytes()).hexdigest()
+    return scheduler, model, relative, digest
+
+
+def test_a_restore_that_a_rank_fails_puts_the_candidate_state_back(
+        tmp_path, monkeypatch):
+    """A failed restore undoes itself on every rank, so the candidate keeps
+    serving as it was, and a later restore still returns its boot state."""
+    library = ModuleType("nexus_test_fused_moe")
+    library.get_2stage_cfgs = stock = lambda *args: ("stock",)
+    monkeypatch.setitem(sys.modules, library.__name__, library)
+    monkeypatch.delattr(Attention, "fused", raising=False)
+    scheduler, model, relative, digest = _leaky_candidate(tmp_path, monkeypatch)
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=relative,
+            forward_sha256=digest)
+    model.forward(1, 2, 3)
+    tuned = library.get_2stage_cfgs
+
+    def gather(value):
+        peer = dict(value, rank=1)
+        if value.get("stage") == "swap":
+            peer["forward_installed"] = True
+        return [value, peer]
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(scheduler, tmp_path, job="restore-A0", restore=True,
+                gather=gather)
+
+    assert library.get_2stage_cfgs is tuned
+    assert model.self_attn.alt_streams == ("stream-1", "stream-2")
+    assert hasattr(model, constants.BASELINE_FORWARD_ATTR)
+
+    _reload(scheduler, tmp_path, job="restore-A1", restore=True)
+
+    assert library.get_2stage_cfgs is stock
+    assert model.self_attn.alt_streams is None
+
+
+def test_a_restore_leaves_the_adapters_own_modules(tmp_path, monkeypatch):
+    """The control plugin's own state (this module's ``_BOOT_STATES``, a
+    compiler_adapter module first imported while the candidate served) is not
+    the candidate's, so the restore neither puts it back nor unloads it
+    (#246 re-review T6), nor puts back one it replaced."""
+    monkeypatch.setitem(sys.modules, "compiler_adapter.nexus_test_replaced",
+                        ModuleType("compiler_adapter.nexus_test_replaced"))
+    held = ModuleType("compiler_adapter.nexus_test_held")
+    held.tier = "boot"
+    monkeypatch.setitem(sys.modules, held.__name__, held)
+    scheduler = _scheduler([])
+    forward, digest = _stage_identity_forward(tmp_path)
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+    held.tier = "served"
+    own = ModuleType("compiler_adapter.nexus_test_own")
+    monkeypatch.setitem(sys.modules, own.__name__, own)
+    replaced = sys.modules["compiler_adapter.nexus_test_replaced"] = ModuleType(
+        "compiler_adapter.nexus_test_replaced")
+    monkeypatch.setattr(plugin, "nexus_test_own", True, raising=False)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert restored["forward"]["boot_state_returned"] == []
+    assert sys.modules[own.__name__] is own
+    assert sys.modules["compiler_adapter.nexus_test_replaced"] is replaced
+    assert plugin.nexus_test_own is True
+    assert held.tier == "served"
+
+
+def test_a_restore_of_a_candidate_that_changed_nothing_else_returns_nothing(
+        tmp_path):
+    scheduler = _scheduler([])
+    forward, digest = _stage_identity_forward(tmp_path)
+
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert restored["forward"]["boot_state_returned"] == []
+
+
+class Backend:
+    """An attention backend a submodule holds as a plain attribute, as
+    SGLang's layers hold ``attn_backend``."""
+
+    def plan(self):
+        return "stock"
+
+
+def _held_candidate(root, model, source):
+    scheduler = _scheduler([])
+    scheduler.tp_worker.model_runner.model = model
+    (root / "candidates").mkdir()
+    (root / "candidates" / "held.py").write_text(source)
+    _reload(scheduler, root, job="candidate-b1", forward="candidates/held.py",
+            forward_sha256=hashlib.sha256(source.encode()).hexdigest())
+    return scheduler
+
+
+def test_a_restore_returns_what_the_candidate_changed_inside_held_objects(
+        tmp_path):
+    """#247 (b): a candidate appends to a list a submodule holds, changes a
+    nested dict, adds to and removes from a set, and changes a dict inside a
+    tuple. The restore puts each back in place and names it."""
+    model = Layered()
+    attention = model.self_attn
+    attention.streams = streams = ["stream-1"]
+    attention.config = {"layers": {"0": "stock"}}
+    attention.seen = {"stock", "warm"}
+    attention.pair = ({"tier": "stock"}, "fixed")
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    self.self_attn.streams.append("stream-2")
+    self.self_attn.config["layers"]["0"] = "tuned"
+    self.self_attn.seen.add("tuned")
+    self.self_attn.seen.discard("warm")
+    self.self_attn.pair[0]["tier"] = "tuned"
+    return type(self).forward(self, *args, **kwargs)
+""")
+    model.forward(1, 2, 3)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert attention.streams is streams and streams == ["stream-1"]
+    assert attention.config == {"layers": {"0": "stock"}}
+    assert attention.seen == {"stock", "warm"}
+    assert attention.pair == ({"tier": "stock"}, "fixed")
+    assert {"model.self_attn.streams.1", "model.self_attn.config.layers.0",
+            "model.self_attn.seen.'tuned'", "model.self_attn.seen.'warm'",
+            "model.self_attn.pair.0.tier",
+            } <= set(restored["forward"]["boot_state_returned"])
+
+
+def test_a_restore_walks_a_held_container_that_holds_itself(tmp_path):
+    """#259 re-review P14: a container the model holds can reach itself (a
+    graph of layers, a parent link). The walk copies it once and stops, and
+    the restore still puts back what the candidate changed in it."""
+    model = Layered()
+    model.self_attn.graph = graph = {"tier": "stock"}
+    graph["self"] = graph
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    self.self_attn.graph["tier"] = "tuned"
+    return type(self).forward(self, *args, **kwargs)
+""")
+    assert [entry[2] for entry in forward_module._BOOT_STATES[model]].count(
+        graph) == 1
+    model.forward(1, 2, 3)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert graph["tier"] == "stock" and graph["self"] is graph
+    assert "model.self_attn.graph.tier" in (
+        restored["forward"]["boot_state_returned"])
+
+
+def test_a_restore_returns_classes_reached_through_plain_attributes(
+        tmp_path, monkeypatch):
+    """#247 (c): a candidate patches the class of a backend a submodule
+    holds as a plain attribute. It is not on a submodule's MRO; the restore
+    puts it back."""
+    monkeypatch.setattr(Backend, "plan", Backend.plan)
+    model = Layered()
+    model.self_attn.backend = Backend()
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    type(self.self_attn.backend).plan = lambda backend: "tuned"
+    type(self.self_attn.backend).fused = property(lambda backend: True)
+    return type(self).forward(self, *args, **kwargs)
+""")
+    model.forward(1, 2, 3)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert model.self_attn.backend.plan() == "stock"
+    assert not hasattr(Backend, "fused")
+    assert {f"{__name__}.Backend.plan", f"{__name__}.Backend.fused"} <= set(
+        restored["forward"]["boot_state_returned"])
+
+
+def test_a_restore_leaves_data_the_engine_set_on_a_reached_class(tmp_path):
+    """#259 re-review N-F1: a layer holds a hook handle, so its class is
+    reached; while the candidate serves, the engine registers a hook
+    elsewhere and counts the class's ``next_id`` up, as torch's
+    ``RemovableHandle`` does. Putting the counter back would give the next
+    hook a used id and drop a hook, so data on a reached class is kept and
+    named; only code there is put back."""
+
+    class Handle:
+        next_id = 0
+
+        def __init__(self):
+            self.id = Handle.next_id
+            Handle.next_id += 1
+
+    model = Layered()
+    model.self_attn.handle = Handle()
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    return type(self).forward(self, *args, **kwargs)
+""")
+    engine_hook = Handle()
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert Handle().id == engine_hook.id + 1
+    assert restored["forward"]["boot_state_returned"] == []
+    assert f"{__name__}.{Handle.__qualname__}.next_id" in (
+        restored["forward"]["boot_state_kept"])
+
+
+def test_a_restore_leaves_what_the_engine_changed_inside_module_state(
+        tmp_path, monkeypatch):
+    """#259 review F1: while a candidate serves, the engine's runtime counts
+    hook ids on a class a module holds an instance of
+    (``RemovableHandle.next_id``) and prepends to module-held lists
+    (``sys.path`` for aiter's JIT dir, ``warnings.filters``). What a module
+    holds is copied one level deep, so the restore leaves these; a change a
+    candidate makes there is left to the stock-null measurement (#247)."""
+
+    class Handle:
+        next_id = 0
+
+    library = ModuleType("nexus_test_engine_runtime")
+    library.handle = Handle()
+    library.paths = paths = ["site"]
+    library.cache = {"stock.csv": {"block_m": 32}}
+    monkeypatch.setitem(sys.modules, library.__name__, library)
+    scheduler = _scheduler([])
+    forward, digest = _stage_identity_forward(tmp_path)
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+    Handle.next_id += 1
+    paths.insert(0, "jit")
+    library.cache["stock.csv"]["block_m"] = 64
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert Handle.next_id == 1
+    assert library.paths is paths and paths == ["jit", "site"]
+    assert library.cache == {"stock.csv": {"block_m": 64}}
+    assert restored["forward"]["boot_state_returned"] == []
+
+
+def test_a_restore_leaves_the_adapters_own_classes(tmp_path, monkeypatch):
+    """The control plugin's classes are not the candidate's: one held by the
+    model is not copied, so a method its class gains while the candidate
+    serves stays (code, which a reached class's restore puts back; #259
+    re-review P5)."""
+    model = Layered()
+    model.self_attn.refused = errors.Refused("held")
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    return type(self).forward(self, *args, **kwargs)
+""")
+    monkeypatch.setattr(errors.Refused, "nexus_test_own",
+                        lambda refused: True, raising=False)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert errors.Refused("held").nexus_test_own() is True
+    assert restored["forward"]["boot_state_returned"] == []
+
+
+def test_a_held_key_that_cannot_be_named_does_not_fail_the_swap(tmp_path):
+    """#259 review F2: the walk keeps keys as they are and names only what
+    differs, so a key whose ``__str__`` fails, or is slow (a tensor), costs
+    the swap nothing; one the candidate added is put back under a stand-in
+    name (#259 re-review). A held dict's own ``items()`` and a held list's own ``__iter__``
+    are not called (#259 re-review P17, P28)."""
+
+    class Unnamed:
+        def __str__(self):
+            raise RuntimeError("no name")
+
+        __repr__ = __str__
+
+    class Guarded(dict):
+        def items(self):
+            raise RuntimeError("engine-only view")
+
+    class GuardedList(list):
+        def __iter__(self):
+            raise RuntimeError("engine-only view")
+
+    model = Layered()
+    model.self_attn.by_key = {Unnamed(): "stock"}
+    model.self_attn.members = members = {Unnamed()}
+    model.self_attn.guarded = Guarded(tier="stock")
+    model.self_attn.guarded_list = GuardedList(["stock"])
+    scheduler = _held_candidate(tmp_path, model, """\
+def forward(self, *args, **kwargs):
+    return type(self).forward(self, *args, **kwargs)
+""")
+    added = Unnamed()
+    members.add(added)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert added not in members and len(members) == 1
+    assert restored["forward"]["boot_state_returned"] == [
+        "model.self_attn.members.<unnamed Unnamed>"]
+
+
+def test_a_restore_leaves_the_root_forward_to_the_swap(tmp_path):
+    """#246 review P9: the root model's ``forward`` and baseline attribute
+    are the swap's to put back, so the boot state skips them and the
+    restore does not name them; any other root attribute the candidate set
+    is returned."""
+    scheduler = _scheduler([])
+    model = scheduler.tp_worker.model_runner.model = Layered()
+    source = ("def forward(self, *args, **kwargs):\n"
+              "    self.tuned = True\n"
+              "    type(self).nexus_test_tuned = True\n"
+              "    return type(self).forward(self, *args, **kwargs)\n")
+    (tmp_path / "candidates").mkdir()
+    (tmp_path / "candidates" / "root.py").write_text(source)
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    _reload(scheduler, tmp_path, job="candidate-b1",
+            forward="candidates/root.py", forward_sha256=digest)
+    model.forward(1, 2, 3)
+    candidate = model.forward
+
+    # Putting the boot state back, in whatever order, leaves the swap's
+    # names: the candidate still serves until the swap is undone.
+    assert "model.tuned" in forward_module._return_to(forward_module._BOOT_STATES[model])
+    assert model.forward == candidate
+    assert hasattr(model, constants.BASELINE_FORWARD_ATTR)
+    model.forward(1, 2, 3)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert "forward" not in vars(model)
+    assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+    assert "tuned" not in vars(model)
+    assert not hasattr(Layered, "nexus_test_tuned")
+    returned = restored["forward"]["boot_state_returned"]
+    assert {"model.tuned", f"{__name__}.Layered.nexus_test_tuned"} <= set(
+        returned)
+    assert not {"model.forward",
+                f"model.{constants.BASELINE_FORWARD_ATTR}"} & set(returned)
+
+
+def test_a_swap_that_a_rank_fails_leaves_no_boot_state(tmp_path):
+    """#246 review P11: a swap undone because a rank failed it drops the
+    boot state it stored, so the model has none to restore to and a later
+    swap stores its own."""
+    scheduler = _scheduler([])
+    model = scheduler.tp_worker.model_runner.model
+    forward, digest = _stage_identity_forward(tmp_path)
+
+    def gather(value):
+        failed = "no memory" if value.get("stage") == "swap" else None
+        return [value, dict(value, rank=1, error=failed)]
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest, gather=gather)
+
+    assert model not in forward_module._BOOT_STATES
+    _reload(scheduler, tmp_path, job="candidate-b2", forward=forward,
+            forward_sha256=digest)
+    assert model in forward_module._BOOT_STATES
+
+
+def test_a_boot_state_that_cannot_be_returned_fails_the_restore(
+        tmp_path, monkeypatch):
+    """When the boot state does not hold after it is put back, the restore
+    fails and the engine is not reported as serving its baseline."""
+    scheduler = _scheduler([])
+    forward, digest = _stage_identity_forward(tmp_path)
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+    passes = iter([["model.x"], ["model.x"]])
+    returned = lambda state, kept=None: next(passes, [])
+    monkeypatch.setattr(forward_module, "_return_to", returned)
+    monkeypatch.setattr(hot_reload_module, "_return_to", returned)
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    record = json.loads(
+        (tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
+    assert "boot state was not restored" in record["ranks_failed"]["0"]
+
+
+def test_a_candidate_that_fails_after_wrapping_a_library_leaves_nothing(
+        tmp_path, monkeypatch):
+    library = ModuleType("nexus_test_fused_moe")
+    library.get_2stage_cfgs = stock = lambda *args: ("stock",)
+    monkeypatch.setitem(sys.modules, library.__name__, library)
+    scheduler = _scheduler([])
+    relative = "candidates/broken.py"
+    (tmp_path / "candidates").mkdir()
+    (tmp_path / relative).write_text(
+        LEAKY_FORWARD.replace("\n\ndef forward", "\n\nraise ValueError\n\n"
+                              "def forward"))
+    digest = hashlib.sha256((tmp_path / relative).read_bytes()).hexdigest()
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=relative,
+                forward_sha256=digest)
+
+    assert library.get_2stage_cfgs is stock

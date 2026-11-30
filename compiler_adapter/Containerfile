@@ -1,0 +1,15 @@
+# A setup image: an SGLang engine image plus compiler_adapter from this
+# commit, installed as a distribution so SGLang's plugin loader finds its
+# sglang.srt.plugins entry points (pyproject.toml). The nexus-compiler
+# builder builds it with this repository at COMMIT as the context and
+# --build-arg COMMIT=<commit>. BASE is the engine image, pinned by digest;
+# the default is the published DSv4.1 image.
+ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:b28fe77ae3d1c6022da1b579687a5f5ecec08269081301a4887d2093cfd34ae9
+FROM ${BASE}
+ARG COMMIT
+LABEL org.opencontainers.image.source="https://github.com/sonle5/sglang" \
+      org.opencontainers.image.revision="${COMMIT}"
+COPY compiler_adapter /tmp/compiler_adapter
+RUN python3 -m pip install --no-deps --no-cache-dir /tmp/compiler_adapter \
+ && rm -rf /tmp/compiler_adapter \
+ && python3 -c "from importlib.metadata import entry_points; names = {e.name: e.value for e in entry_points(group='sglang.srt.plugins')}; assert names.get('nexusprof_engine_control') == 'compiler_adapter.plugin:install', names; assert names.get('nexusprof_sglang_steps') == 'compiler_adapter.step_plugin:install', names"

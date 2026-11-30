@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "compiler-adapter"
+version = "1.0.0"
+description = "SGLang adapter for nexus-compiler (contract v1)"
+requires-python = ">=3.10"
+
+[project.entry-points."sglang.srt.plugins"]
+nexusprof_engine_control = "compiler_adapter.plugin:install"
+nexusprof_sglang_steps = "compiler_adapter.step_plugin:install"
+
+[tool.setuptools]
+packages = ["compiler_adapter"]
+package-dir = {"compiler_adapter" = "."}
+
+[tool.setuptools.package-data]
+compiler_adapter = ["manifest.json"]
