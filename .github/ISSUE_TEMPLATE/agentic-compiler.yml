@@ -1,7 +1,6 @@
 name: 🛠️ Agentic compiler
 description: Start an agentic compiler session. The agent tunes this engine on the GPUs through nexus-compiler's compiler-bench, within the budgets below.
 title: "[Agentic compiler] "
-labels: ["agentic-compiler"]
 
 body:
 - type: markdown
@@ -35,7 +34,7 @@ body:
   attributes:
     label: GPU-hour budget
     description: A number above 0. The session's GPU-hours, recorded once at turn 0; compiler-bench refuses further turns once it is spent.
-    placeholder: "196"
+    placeholder: "2"
   validations:
     required: true
 
@@ -43,19 +42,19 @@ body:
   id: tokens
   attributes:
     label: Token budget
-    description: The model tokens the agent may use in this session.
-    placeholder: "50M"
+    description: Optional. The input and output tokens you expect the session to need. The model proxy enforces the limit set on the Ticket's key, not this value.
+    placeholder: "input 40M / output 2M"
   validations:
-    required: true
+    required: false
 
 - type: input
   id: model
   attributes:
     label: Model
-    description: The model the agent runs on.
+    description: Optional. The deployment's executor model runs the session; a different model needs the deployment changed.
     placeholder: "claude-opus-5-5"
   validations:
-    required: true
+    required: false
 
 - type: input
   id: start-root
