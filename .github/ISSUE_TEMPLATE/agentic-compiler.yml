@@ -1,0 +1,89 @@
+name: 🛠️ Agentic compiler
+description: Start an agentic compiler session. The agent tunes this engine on the GPUs through nexus-compiler's compiler-bench, within the budgets below.
+title: "[Agentic compiler] "
+labels: ["agentic-compiler"]
+
+body:
+- type: markdown
+  attributes:
+    value: |
+      An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
+      The agent reads the **GPU-hour budget**, **Start root** and **Template allocation** fields when the session starts:
+      each value goes on the first line under its heading. A missing or invalid value fails the session start with a
+      message naming the field; edit the issue and retry. The agent never merges: a person merges every pull request.
+
+- type: textarea
+  id: launch
+  attributes:
+    label: Launch command or task row
+    description: The baseline's server launch command, or the nexus-compiler task row it comes from.
+    placeholder: "dsv41flash-mi355x-vs-b300"
+  validations:
+    required: true
+
+- type: textarea
+  id: traffic
+  attributes:
+    label: Traffic and hardware
+    description: The scored traffic (input/output lengths, concurrency) and the GPUs (model, count).
+    placeholder: "ISL 8192 / OSL 1024, concurrency 64; 4x MI355X"
+  validations:
+    required: true
+
+- type: input
+  id: gpu-hours
+  attributes:
+    label: GPU-hour budget
+    description: A number above 0. The session's GPU-hours, recorded once at turn 0; compiler-bench refuses further turns once it is spent.
+    placeholder: "196"
+  validations:
+    required: true
+
+- type: input
+  id: tokens
+  attributes:
+    label: Token budget
+    description: The model tokens the agent may use in this session.
+    placeholder: "50M"
+  validations:
+    required: true
+
+- type: input
+  id: model
+  attributes:
+    label: Model
+    description: The model the agent runs on.
+    placeholder: "claude-opus-5-5"
+  validations:
+    required: true
+
+- type: input
+  id: start-root
+  attributes:
+    label: Start root
+    description: The directory in the nexus-compiler pod that holds the baseline's lock.json.
+    placeholder: "/data/sc-run/start/dsv41flash-mi355x-vs-b300"
+  validations:
+    required: true
+
+- type: input
+  id: allocation
+  attributes:
+    label: Template allocation
+    description: The session's template allocation.json in the nexus-compiler pod (image, references, lock and GPUs).
+    placeholder: "/data/sc-run/start/dsv41flash-mi355x-vs-b300/allocation.json"
+  validations:
+    required: true
+
+- type: textarea
+  id: previous
+  attributes:
+    label: Previous best triple
+    description: Optional. The previous session's best triple (setup image digest, launch command, candidate) and its final.json path.
+    placeholder: |
+      digest: ghcr.io/sonle5/<name>@sha256:…
+      launch: [...]
+      candidate: sha256 …
+      final: /data/sc-run/supercompiler/<name>/session/final.json
+  validations:
+    required: false
