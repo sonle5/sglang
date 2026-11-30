@@ -86,7 +86,6 @@ def _mount_route(
     # sock_send/sock_recv write a single frame, but an addressed ROUTER has
     # to prepend the peer identity, so the channel encodes the payload itself.
     RpcReqInput = compat.rpc_input()
-    AuthLevel, auth_level = compat.auth()
 
     relay_endpoint = _relay_endpoint(output_dir)
     owner_lock = _elect_owner(output_dir, relay_endpoint)
@@ -544,8 +543,9 @@ def _mount_route(
                     status_code = UNTRUSTED_STATUS
         return response, status_code
 
+    compat.require_admin(ROUTE)
+
     @app.post(ROUTE)
-    @auth_level(AuthLevel.ADMIN_FORCE)
     async def nexusprof_hot_reload(body: dict = Body(...)):
         start_relay_listener()
         answer, status = await serve(body)
@@ -573,7 +573,7 @@ def _mount_route(
             serve, output_dir, relay_endpoint, asyncio.get_running_loop())
 
     # The mount itself may already be inside the serving loop: with several
-    # tokenizer workers the engine builds TokenizerWorker from inside
+    # tokenizer workers the engine builds TokenizerManager from inside
     # ``lifespan`` (through ``init_multi_tokenizer``), and that is the hook
     # this runs from. Binding now means a non-owner's very first reload has
     # somewhere to go, instead of waiting for the owner to be asked first.

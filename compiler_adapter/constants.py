@@ -177,11 +177,12 @@ PREPARE_POLL_S = 0.05
 
 
 # The only pause mode this route uses for a collective swap. In image
-# bc9c6e337f99, a single TokenizerManager's pause_generation dispatches to
-# the scheduler only when the mode is not "abort"; abort therefore leaves
-# each scheduler's on_idle hook running, which is where this plugin publishes
-# prepare and quiesce evidence. Multi-tokenizer configurations bypass the
-# TokenizerWorker broadcast and pause schedulers directly.
+# sha256:bc9c6e337f99 (a digest, not an SGLang commit), a single
+# TokenizerManager's pause_generation dispatches to the scheduler only when
+# the mode is not "abort"; abort therefore leaves each scheduler's on_idle
+# hook running, which is where this plugin publishes prepare and quiesce
+# evidence. Multi-tokenizer configurations bypass the tokenizer workers'
+# broadcast and pause schedulers directly.
 COLLECTIVE_SWAP_PAUSE_MODE = "abort"
 
 
@@ -209,7 +210,7 @@ _HTTP_SETUP_TARGET = (
 
 
 _TOKENIZER_WORKER_INIT_TARGET = (
-    "sglang.srt.managers.multi_tokenizer_mixin.TokenizerWorker.__init__")
+    "sglang.srt.managers.tokenizer_manager.TokenizerManager.__init__")
 
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")

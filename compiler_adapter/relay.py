@@ -73,15 +73,13 @@ def resolve_tokenizer_worker_target() -> str | None:
     """Where the worker-init hook has to attach, or ``None``.
 
     The route mounts from the tokenizer worker's own ``__init__``, so the
-    hook target must name the class the engine actually builds. On the
-    image under test that is
-    ``multi_tokenizer_mixin.TokenizerWorker.__init__``, but newer SGLang
-    trees take the class from ``ServerArgs.get_tokenizer_worker_class()``
-    -- a ``TokenizerManager`` subclass -- and no longer define
-    ``TokenizerWorker`` at all. Hooking the old name there registers a
-    hook nothing ever calls: nothing mounts, and every reload answers 404
-    after a full boot. Returning the resolved target, or ``None``, lets
-    the caller refuse at boot instead.
+    hook target must name the class the engine actually builds. This tree
+    takes the class from ``ServerArgs.get_tokenizer_worker_class``, an
+    instance method that ignores ``self`` and returns ``TokenizerManager``
+    (``TokenizerWorker`` was folded into it). Hooking a name the engine
+    does not build registers a hook nothing ever calls: nothing mounts,
+    and every reload answers 404 after a full boot. Returning the resolved
+    target, or ``None``, lets the caller refuse at boot instead.
 
     Only already-imported modules are inspected. Importing
     ``sglang.srt.server_args`` from here would drag in the quantization
@@ -95,7 +93,7 @@ def resolve_tokenizer_worker_target() -> str | None:
     worker_class = getattr(ServerArgs, "get_tokenizer_worker_class", None)
     if callable(worker_class):
         try:
-            resolved = worker_class()
+            resolved = worker_class(None)
         except BaseException:
             resolved = None
         if isinstance(resolved, type):
@@ -440,14 +438,14 @@ def _mount_relay_route(app, output_dir: Path, endpoint: str) -> None:
     bounded, and a half-open socket is discarded rather than retried.
     """
     Body, ORJSONResponse = compat.fastapi()
-    AuthLevel, auth_level = compat.auth()
 
     async def forward(body: dict) -> tuple[dict, int]:
         return await asyncio.get_running_loop().run_in_executor(
             None, relay_to_owner, endpoint, body, output_dir)
 
+    compat.require_admin(ROUTE)
+
     @app.post(ROUTE)
-    @auth_level(AuthLevel.ADMIN_FORCE)
     async def nexusprof_hot_reload_relay(body: dict = Body(...)):
         answer, status = await forward(body)
         return ORJSONResponse(answer, status_code=status)

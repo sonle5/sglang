@@ -74,7 +74,7 @@ def test_a_foreign_app_path_is_refused_not_overwritten(monkeypatch):
 
 
 def test_the_loader_module_loads_plugins_before_importing_the_app():
-    # Order matters: apply_hooks() patches TokenizerWorker.__init__, which the
+    # Order matters: apply_hooks() patches TokenizerManager.__init__, which the
     # app's lifespan calls to build that worker's tokenizer. Reading the
     # source rather than importing it, because the import needs a GPU.
     import ast
@@ -104,4 +104,4 @@ def test_the_worker_hook_is_registered_so_the_route_mounts_in_the_worker():
     # The redirect only decides what the workers serve. Without a hook that
     # fires inside the worker, the app it imports still has no route.
     assert constants._TOKENIZER_WORKER_INIT_TARGET.endswith(
-        "TokenizerWorker.__init__")
+        "TokenizerManager.__init__")

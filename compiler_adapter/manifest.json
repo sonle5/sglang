@@ -9,8 +9,8 @@
  },
  "http_app": "compiler_adapter.http_app:app",
  "tested_sglang_commits": {
-  "2815eed49c94dbc3266fb5dc4b01c61fc8eb73ca": "lmsysorg/sglang-rocm@sha256:b28fe77ae3d1c6022da1b579687a5f5ecec08269081301a4887d2093cfd34ae9 (DSv4.1); the in-repo adapter served its tiers on alpha 2026-11-21 (tests/fixtures/tiers_alpha_20261121)",
-  "bc9c6e337f99": "image the pause/continue dispatch was read on (constants.COLLECTIVE_SWAP_PAUSE_MODE)"
+  "2815eed49c94dbc3266fb5dc4b01c61fc8eb73ca": "GPU, before the move: the in-repo nexus-compiler adapter served its tiers on alpha 2026-11-21 in localhost/sglang-rocm-rust@sha256:5ab8a539, derived from lmsysorg/sglang-rocm@sha256:b28fe77a (tests/fixtures/tiers_alpha_20261121). Not this package, not this Containerfile.",
+  "80dc25fdc0b3e8d8c52c53f8878b9c71189db0e6": "CPU only: compiler_adapter/tests, including test_sglang_source.py, which resolves every compat import, used attribute and hook target in this commit's python/sglang source and runs its auth middleware against the route. No engine boot."
  },
- "untested": "No image built from compiler_adapter/Containerfile has passed GPU conformance yet (#405 done-when)"
+ "untested": "No image has been built from compiler_adapter/Containerfile and nothing in it has run on a GPU; GPU conformance (#405 done-when) is open."
 }

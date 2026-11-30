@@ -13,7 +13,7 @@ that branch puts it, "Child processes re-import the app".
 engine, the scheduler, the DP controller and the detokenizer. It is never
 called from a spawned HTTP worker, and uvicorn knows nothing about it. So in
 the process that actually serves traffic no plugin is loaded, no hook is
-registered, ``TokenizerWorker.__init__`` runs unhooked, and nothing mounts the
+registered, ``TokenizerManager.__init__`` runs unhooked, and nothing mounts the
 control route: the reload request 404s while every other rank looks healthy.
 That is the Gamma r14b/r15 failure, and it costs a full DP2/TP2 speculative boot.
 
@@ -28,7 +28,7 @@ from __future__ import annotations
 from . import compat
 
 # Before the app is imported: ``apply_hooks()`` patches
-# ``TokenizerWorker.__init__``, which the app's lifespan calls to build this
+# ``TokenizerManager.__init__``, which the app's lifespan calls to build this
 # worker's tokenizer. Loading after the import would still patch the class,
 # but keeping it first means no app module can observe a half-hooked engine.
 compat.load_plugins()()

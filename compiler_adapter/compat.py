@@ -89,10 +89,16 @@ def global_state():
     return get_global_state
 
 
-def auth():
-    from sglang.srt.utils.auth import AuthLevel, auth_level
+def require_admin(path):
+    """Declare ``path`` ADMIN_FORCE in SGLang's route auth table.
 
-    return AuthLevel, auth_level
+    SGLang's API-key middleware reads ``AUTH_LEVELS`` on every request, and
+    a route it does not declare is NORMAL, so the route is declared before
+    it is mounted. Without an admin key it then answers 403.
+    """
+    from sglang.srt.utils.auth import AUTH_LEVELS, AuthLevel
+
+    AUTH_LEVELS[path] = AuthLevel.ADMIN_FORCE
 
 
 def fastapi():
