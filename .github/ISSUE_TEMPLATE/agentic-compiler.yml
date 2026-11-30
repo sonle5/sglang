@@ -7,9 +7,10 @@ body:
   attributes:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
-      The agent reads the **GPU-hour budget**, **Start root** and **Template allocation** fields when the session starts:
+      The agent reads the **GPU-hour budget** and **Start root** fields when the session starts:
       each value goes on the first line under its heading. A missing or invalid value fails the session start with a
-      message naming the field; edit the issue and retry. The agent never merges: a person merges every pull request.
+      message naming the field; edit the issue and retry. The platform books the session's GPUs from the start root's
+      lock. The agent never merges: a person merges every pull request.
 
 - type: textarea
   id: launch
@@ -62,15 +63,6 @@ body:
     label: Start root
     description: The directory in the nexus-compiler pod that holds the baseline's lock.json.
     placeholder: "/data/sc-run/start/dsv41flash-mi355x-vs-b300"
-  validations:
-    required: true
-
-- type: input
-  id: allocation
-  attributes:
-    label: Template allocation
-    description: The session's template allocation.json in the nexus-compiler pod (image, references, lock and GPUs).
-    placeholder: "/data/sc-run/start/dsv41flash-mi355x-vs-b300/allocation.json"
   validations:
     required: true
 
