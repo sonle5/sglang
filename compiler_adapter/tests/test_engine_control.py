@@ -1187,3 +1187,45 @@ def test_a_restore_keeps_and_names_environment_and_path_changes(
     assert restored["status"] == "reloaded"
     assert restored["forward"]["process_state_kept"] == [
         "sys.path", "os.environ.NEXUS_TEST_ENV"]
+
+
+def test_a_load_refused_over_a_candidate_keeps_that_candidates_reference(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    forward, digest = _candidate(
+        tmp_path, "import torch\ntorch.set_float32_matmul_precision('medium')")
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b2", forward=forward,
+                forward_sha256=digest)
+
+    # The refused load's undo put back the first candidate's reference, so
+    # its restore is still checked against the boot.
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+    record = json.loads(
+        (tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
+    assert ("torch float32_matmul_precision: 'highest' -> 'medium'"
+            in record["ranks_failed"]["0"])
+
+
+def test_a_load_that_leaves_parameters_unreadable_names_it_left(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    monkeypatch.setitem(sys.modules, "nexus_test_weights",
+                        SimpleNamespace(weight=WEIGHT))
+    monkeypatch.setattr(WEIGHT, "data_ptr", WEIGHT.data_ptr)
+    forward, digest = _candidate(
+        tmp_path, "import sys\n"
+        "sys.modules['nexus_test_weights'].weight.data_ptr = lambda: 1 / 0")
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest)
+
+    record = json.loads(
+        (tmp_path / "candidate-b1" / "a1" / "rank-0.json").read_text())
+    assert record["process_state_left"] == [
+        "unreadable: ZeroDivisionError('division by zero')"]

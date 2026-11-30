@@ -214,7 +214,10 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
             if forward_prepared is not None and reference is not None:
                 # The undo returns the boot state, not torch's flags or a
                 # parameter the candidate's file moved; name what it left.
-                left, _ = drift(reference, fingerprint(model))
+                try:
+                    left, _ = drift(reference, fingerprint(model))
+                except Exception as unreadable:
+                    left = [f"unreadable: {unreadable!r}"]
                 if left:
                     record["process_state_left"] = left
                     _note(caught, f"process state left: {left}")

@@ -120,10 +120,20 @@ _REFERENCES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 def take_reference(model, undo: list) -> dict:
     """Fingerprint ``model``'s process before a candidate's file runs.
 
-    Kept for :func:`check_restored`; ``undo`` drops it again.
+    Kept for :func:`check_restored`; ``undo`` puts back the reference it
+    replaced, so a load refused while a candidate is installed leaves that
+    candidate's reference for its restore.
     """
+    previous = _REFERENCES.get(model)
     taken = _REFERENCES[model] = fingerprint(model)
-    undo.append(lambda: _REFERENCES.pop(model, None))
+
+    def put_back():
+        if previous is None:
+            _REFERENCES.pop(model, None)
+        else:
+            _REFERENCES[model] = previous
+
+    undo.append(put_back)
     return taken
 
 
