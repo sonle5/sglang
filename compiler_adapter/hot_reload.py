@@ -30,6 +30,13 @@ from .forward import (
 )
 from .graphs import _graph_ids, _recapture_engine, _resolve_recapture_roles
 from .kv_pool import _assert_kv_pools_preserved, kv_pool_snapshot
+from .process_state import (
+    check_layout,
+    check_restored,
+    drift,
+    fingerprint,
+    take_reference,
+)
 from .records import (
     _note,
     _recapture_group_failures,
@@ -166,21 +173,24 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
     try:
         agree("prepare", roles, error)
         started = time.perf_counter()
-        undo, error = [], None
+        undo, error, reference = [], None, None
         try:
             if forward_prepared is not None:
-                boot = _boot_state(_forward_model(scheduler))
+                model = _forward_model(scheduler)
+                boot = _boot_state(model)
                 undo.append(functools.partial(_return_to, boot))
+                reference = take_reference(model, undo)
                 candidate = (
                     forward_prepared["candidate"] if stock_forward
                     else _exec_forward(
                         forward_prepared, job=job, attempt=attempt,
                         rank=rank))
-                _swap_forward(_forward_model(scheduler), candidate, undo,
-                              boot)
+                _swap_forward(model, candidate, undo, boot)
                 record["forward"]["installed"] = True
+                check_layout(model, reference)
             elif forward_restore:
-                returned = _restore_forward(_forward_model(scheduler), undo)
+                model = _forward_model(scheduler)
+                returned = _restore_forward(model, undo)
                 changed, kept = returned or (None, None)
                 record["forward"] = {
                     "restored": True,
@@ -188,6 +198,9 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
                     "boot_state_returned": changed,
                     "boot_state_kept": kept,
                 }
+                checked = check_restored(model, undo)
+                reference, process_kept = checked or (None, None)
+                record["forward"]["process_state_kept"] = process_kept
         except BaseException as caught:
             error = caught
         try:
@@ -198,6 +211,13 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
                     step()
                 except BaseException as undo_error:
                     _note(caught, f"undo failed: {undo_error!r}")
+            if forward_prepared is not None and reference is not None:
+                # The undo returns the boot state, not torch's flags or a
+                # parameter the candidate's file moved; name what it left.
+                left, _ = drift(reference, fingerprint(model))
+                if left:
+                    record["process_state_left"] = left
+                    _note(caught, f"process state left: {left}")
             raise
         swapped = time.perf_counter()
         graphs_before = _graph_ids(scheduler)
@@ -211,6 +231,8 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
             record["kv_pools"] = {
                 "before": kv_pools_before, "after": kv_pools_after}
             _assert_kv_pools_preserved(kv_pools_before, kv_pools_after)
+            if reference is not None:
+                check_layout(_forward_model(scheduler), reference)
             record["recaptured"] = recaptured
             record["recapture_phases"] = phases
             graphs_after = _graph_ids(scheduler)

@@ -60,6 +60,15 @@ from .topology import _require_collective_swap_pause_mode
 from .watchdog import _ForwardWatchdog, _watchdog_seconds
 
 
+def _process_state_left(records: list[dict]) -> dict:
+    """By rank, the torch state an undone load could not put back."""
+    return {
+        str(record.get("rank")): record["process_state_left"]
+        for record in records
+        if record.get("process_state_left")
+    }
+
+
 def _mount_route(
         app, port_args, output_dir: Path, ranks: int, *,
         leaders: int = 1, tokenizers: int = 1, control_fanout: int = 1,
@@ -447,6 +456,16 @@ def _mount_route(
                             )
                         )
                         status_code = 200 if ok else 409
+                        left = _process_state_left(records)
+                        if left:
+                            # The undo could not return torch's flags or
+                            # the parameters the candidate's file moved,
+                            # so the previous forward is not what serves.
+                            response["process_state_left"] = left
+                            response["untrusted"] = True
+                            response["safe_to_resume"] = False
+                            safe_to_resume = False
+                            status_code = UNTRUSTED_STATUS
                         if ok:
                             if schedulers_paused:
                                 await scheduler_lifecycle(
