@@ -114,6 +114,12 @@ def zmq():
     return zmq
 
 
+def torch():
+    import torch
+
+    return torch
+
+
 def torch_distributed():
     import torch.distributed as dist
 

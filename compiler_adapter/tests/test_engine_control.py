@@ -75,6 +75,25 @@ def sglang_graph_modules(monkeypatch):
 
     module("sglang.srt.speculative.spec_utils",
            draft_pp_context=Context)
+    # The flags process_state reads. torch keeps them in C, out of reach of
+    # the boot state, as this closure keeps ``precision``.
+    precision = {"value": "highest"}
+    module("torch",
+           backends=SimpleNamespace(
+               cuda=SimpleNamespace(matmul=SimpleNamespace(
+                   allow_tf32=False,
+                   allow_fp16_reduced_precision_reduction=True,
+                   allow_bf16_reduced_precision_reduction=True)),
+               cudnn=SimpleNamespace(allow_tf32=True, deterministic=False,
+                                     benchmark=False)),
+           cuda=SimpleNamespace(is_available=lambda: False),
+           get_default_dtype=lambda: "torch.float32",
+           get_float32_matmul_precision=lambda: precision["value"],
+           set_float32_matmul_precision=(
+               lambda value: precision.update(value=value)),
+           are_deterministic_algorithms_enabled=lambda: False,
+           is_grad_enabled=lambda: False,
+           is_inference_mode_enabled=lambda: True)
     yield calls
 
 
@@ -1036,3 +1055,177 @@ def test_a_candidate_that_fails_after_wrapping_a_library_leaves_nothing(
                 forward_sha256=digest)
 
     assert library.get_2stage_cfgs is stock
+
+
+# Process state the boot state misses (sgl-project/sglang#53817's
+# ProcessStateGuard and parameter-layout check).
+
+
+class Weight:
+    """A parameter as ``named_parameters`` yields it; ``ptr`` is its
+    storage, which a plain object holds out of reach of the boot state."""
+
+    def __init__(self, ptr):
+        self.ptr, self.shape, self.dtype = ptr, (4, 4), "torch.bfloat16"
+
+    def data_ptr(self):
+        return self.ptr
+
+    def stride(self):
+        return (4, 1)
+
+
+WEIGHT = Weight(0x1000)
+
+
+class Weighted(Model):
+    def named_parameters(self):
+        return [("lm_head.weight", WEIGHT)]
+
+
+def _candidate(root, source):
+    relative = "candidates/state.py"
+    (root / "candidates").mkdir(exist_ok=True)
+    (root / relative).write_text(source + "\n\ndef forward(self, *a, **k):\n"
+                                 "    return type(self).forward(self, *a, **k)\n")
+    return relative, hashlib.sha256((root / relative).read_bytes()).hexdigest()
+
+
+def _weighted_scheduler(monkeypatch):
+    monkeypatch.setattr(WEIGHT, "ptr", 0x1000)
+    scheduler = _scheduler([])
+    scheduler.tp_worker.model_runner.model = Weighted()
+    return scheduler
+
+
+def test_a_restore_that_leaves_a_torch_flag_moved_fails(tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    forward, digest = _candidate(
+        tmp_path, "import torch\ntorch.set_float32_matmul_precision('medium')")
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    record = json.loads(
+        (tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
+    assert ("torch float32_matmul_precision: 'highest' -> 'medium'"
+            in record["ranks_failed"]["0"])
+    # The rank group's undo put the candidate back, and with it the
+    # reference, so a later restore is checked against the boot again.
+    assert forward_module._forward_installed(scheduler)
+    sys.modules["torch"].set_float32_matmul_precision("highest")
+    _reload(scheduler, tmp_path, job="restore-A1", restore=True)
+    assert not forward_module._forward_swap_active(scheduler)
+
+
+def test_a_load_that_moves_a_parameter_fails_and_names_what_it_left(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    monkeypatch.setitem(sys.modules, "nexus_test_weights",
+                        SimpleNamespace(weight=WEIGHT))
+    forward, digest = _candidate(
+        tmp_path, "import sys, torch\n"
+        "torch.set_float32_matmul_precision('medium')\n"
+        "sys.modules['nexus_test_weights'].weight.ptr = 0x2000")
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest)
+
+    record = json.loads(
+        (tmp_path / "candidate-b1" / "a1" / "rank-0.json").read_text())
+    assert "parameter layout: 1 moved (lm_head.weight)" in (
+        record["ranks_failed"]["0"])
+    # The undo put the forward back but neither of these; the route reads
+    # this and answers untrusted rather than 409.
+    assert record["process_state_left"] == [
+        "torch float32_matmul_precision: 'highest' -> 'medium'",
+        "parameter layout: 1 moved (lm_head.weight)"]
+    assert not forward_module._forward_swap_active(scheduler)
+    sys.modules["torch"].set_float32_matmul_precision("highest")
+
+
+def test_a_recapture_that_moves_a_parameter_stops_the_engine(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    forward, digest = _stage_identity_forward(tmp_path)
+    recapture = hot_reload_module._recapture_engine
+
+    def moving(*args, **kwargs):
+        WEIGHT.ptr = 0x3000
+        return recapture(*args, **kwargs)
+
+    monkeypatch.setattr(hot_reload_module, "_recapture_engine", moving)
+
+    with pytest.raises(RuntimeError, match="recapture failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest)
+
+    record = json.loads(
+        (tmp_path / "candidate-b1" / "a1" / "rank-0.json").read_text())
+    assert record["status"] == "recapture failed; engine stopped"
+    assert "lm_head.weight" in record["reason"]
+
+
+def test_a_restore_keeps_and_names_environment_and_path_changes(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("NEXUS_TEST_ENV", "boot")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    scheduler = _weighted_scheduler(monkeypatch)
+    forward, digest = _candidate(
+        tmp_path, "import os, sys\nos.environ['NEXUS_TEST_ENV'] = 'tuned'\n"
+        "sys.path.append('/nexus-test')")
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    # The engine's runtime changes both while a candidate serves; the
+    # adapter's own NEXUSPROF_ACTIVE_JOB is not named.
+    assert restored["status"] == "reloaded"
+    assert restored["forward"]["process_state_kept"] == [
+        "sys.path", "os.environ.NEXUS_TEST_ENV"]
+
+
+def test_a_load_refused_over_a_candidate_keeps_that_candidates_reference(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    forward, digest = _candidate(
+        tmp_path, "import torch\ntorch.set_float32_matmul_precision('medium')")
+    _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+            forward_sha256=digest)
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b2", forward=forward,
+                forward_sha256=digest)
+
+    # The refused load's undo put back the first candidate's reference, so
+    # its restore is still checked against the boot.
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+    record = json.loads(
+        (tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
+    assert ("torch float32_matmul_precision: 'highest' -> 'medium'"
+            in record["ranks_failed"]["0"])
+
+
+def test_a_load_that_leaves_parameters_unreadable_names_it_left(
+        tmp_path, monkeypatch):
+    scheduler = _weighted_scheduler(monkeypatch)
+    monkeypatch.setitem(sys.modules, "nexus_test_weights",
+                        SimpleNamespace(weight=WEIGHT))
+    monkeypatch.setattr(WEIGHT, "data_ptr", WEIGHT.data_ptr)
+    forward, digest = _candidate(
+        tmp_path, "import sys\n"
+        "sys.modules['nexus_test_weights'].weight.data_ptr = lambda: 1 / 0")
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        _reload(scheduler, tmp_path, job="candidate-b1", forward=forward,
+                forward_sha256=digest)
+
+    record = json.loads(
+        (tmp_path / "candidate-b1" / "a1" / "rank-0.json").read_text())
+    assert record["process_state_left"] == [
+        "unreadable: ZeroDivisionError('division by zero')"]

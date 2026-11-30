@@ -271,3 +271,14 @@ def test_a_refusal_before_the_swap_is_409_and_safe_to_resume(
     assert answer.json()["safe_to_resume"] is True
     assert "untrusted" not in answer.json()
     assert engine.tokenizer_manager.pauses == []
+
+
+def test_a_load_whose_undo_left_torch_state_is_not_a_refusal():
+    # 409 says the previous forward serves; a rank whose undo could not put
+    # torch's flags or a parameter back has no such forward.
+    records = [{"rank": 0, "status": "swap failed"},
+               {"rank": 1, "status": "swap failed",
+                "process_state_left": ["parameter layout: 1 moved (w)"]}]
+    assert routes._process_state_left(records) == {
+        "1": ["parameter layout: 1 moved (w)"]}
+    assert routes._process_state_left(records[:1]) == {}
