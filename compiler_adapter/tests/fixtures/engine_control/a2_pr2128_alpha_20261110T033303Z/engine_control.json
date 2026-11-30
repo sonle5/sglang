@@ -1,0 +1,56 @@
+{
+  "action": "restore",
+  "candidate": {
+    "name": "control",
+    "schema_version": "nexusprof.window_engine_control.v1",
+    "sha256": "5f90cbcb029edaa557cf7595fba43abc983b5bae1e33d7c4117c1c2f40437e95"
+  },
+  "control_root": "/data/sonle5/nexusprof_2128_5670af4c_alpha_v3/run/runs/a2_dp2_tp2_dspark_broker_pr2128_20261110T043000Z/artifact/amd-serving/dsv41-flash-a2-warm-control-r23-a2_dp2_tp2_dspark_broker_r23-20261110T033303Z-ee3c5b69538c4f0c8b44b3b748bc33b2/runs/dsv41-flash-a2-warm-control-r23-a2_dp2_tp2_dspark_broker_r23-20261110T033303Z-ee3c5b69538c4f0c8b44b3b748bc33b2/engine_control",
+  "http_status": 409,
+  "idle_timeout_seconds": 120.0,
+  "idle_wait": {
+    "last_read": {
+      "max_held": {
+        "sglang:num_decode_deferred_kv_release_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_decode_deferred_kv_release_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_decode_host_receive_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_decode_host_receive_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_decode_prealloc_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_decode_prealloc_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_decode_transfer_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_decode_transfer_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_grammar_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_grammar_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_prefill_bootstrap_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_prefill_bootstrap_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_prefill_inflight_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_prefill_inflight_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_queue_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_queue_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0,
+        "sglang:num_running_reqs{'dp_rank': '0', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '0'}": 0.0,
+        "sglang:num_running_reqs{'dp_rank': '1', 'engine_type': 'unified', 'model_name': 'deepseek-ai/DeepSeek-V4.1-Flash', 'moe_ep_rank': '0', 'pp_rank': '0', 'tp_rank': '1'}": 0.0
+      },
+      "scrapes": 1,
+      "status": "read"
+    },
+    "poll_seconds": 0.5,
+    "polls": 1,
+    "status": "idle",
+    "timeout_seconds": 120.0,
+    "waited_seconds": 0.021510747988941148
+  },
+  "idle_wait_seconds": 0.021510747988941148,
+  "request_timeout_seconds": 600.0,
+  "response_body": "{\"success\":false,\"served_by\":4060,\"attempt\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"expected_ranks\":[0,1],\"rank_count\":2,\"leader_count\":2,\"control_fanout\":2,\"tokenizer_workers\":[{\"attempt\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"job\":\"restore-A0\",\"model_update_locked\":false,\"monotonic_ns\":211922915821425,\"pid\":4059,\"retained\":{\"model_config\":{\"id\":123209798438816,\"model_path\":\"/data/models/deepseek-ai/DeepSeek-V4.1-Flash-1017\",\"type\":\"sglang.srt.configs.model_config.ModelConfig\",\"vocab_size\":129280},\"request_state\":\"rid_to_state\",\"server_args_id\":100941465049264,\"tokenizer\":{\"id\":123209667094144,\"name_or_path\":\"/data/models/deepseek-ai/DeepSeek-V4.1-Flash-1017\",\"type\":\"transformers.tokenization_utils_tokenizers.TokenizersBackend\"}},\"retained_unchanged\":true,\"rid_to_state_count\":0,\"schema_version\":\"nexusprof.tokenizer_drain.v1\",\"status\":\"drained\",\"worker_id\":4059},{\"attempt\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"job\":\"restore-A0\",\"model_update_locked\":false,\"monotonic_ns\":211922915820535,\"pid\":4060,\"retained\":{\"model_config\":{\"id\":137529379207344,\"model_path\":\"/data/models/deepseek-ai/DeepSeek-V4.1-Flash-1017\",\"type\":\"sglang.srt.configs.model_config.ModelConfig\",\"vocab_size\":129280},\"request_state\":\"rid_to_state\",\"server_args_id\":99035498065264,\"tokenizer\":{\"id\":137529252944128,\"name_or_path\":\"/data/models/deepseek-ai/DeepSeek-V4.1-Flash-1017\",\"type\":\"transformers.tokenization_utils_tokenizers.TokenizersBackend\"}},\"retained_unchanged\":true,\"rid_to_state_count\":0,\"schema_version\":\"nexusprof.tokenizer_drain.v1\",\"status\":\"drained\",\"worker_id\":4060}],\"scheduler_drain\":{\"records\":[{\"covers_draft_verify\":true,\"direct\":{\"num_queue_reqs\":0,\"num_running_reqs\":0},\"drained\":true,\"forward_ct\":739,\"gauges\":{\"sglang:num_queue_reqs\":0,\"sglang:num_running_reqs\":0},\"idle\":true,\"monotonic_ns\":211923014688191,\"pid\":232,\"rank\":0,\"schema_version\":\"nexusprof.forward_progress.v1\"},{\"covers_draft_verify\":true,\"direct\":{\"num_queue_reqs\":0,\"num_running_reqs\":0},\"drained\":true,\"forward_ct\":739,\"gauges\":{\"sglang:num_queue_reqs\":0,\"sglang:num_running_reqs\":0},\"idle\":true,\"monotonic_ns\":211923014676081,\"pid\":233,\"rank\":1,\"schema_version\":\"nexusprof.forward_progress.v1\"}]},\"quiesced\":{\"0\":739,\"1\":739},\"prepared\":{\"op\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"prepared\":[0,1]},\"ranks\":[{\"adopted\":{},\"attempt\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"attn_tp_rank\":0,\"baseline\":true,\"drain\":{},\"job\":\"restore-A0\",\"leader_count\":2,\"leader_rank\":0,\"modules\":{},\"pid\":232,\"rank\":0,\"recapture_roles\":[],\"recaptured\":[],\"restore\":true,\"schema_version\":\"nexusprof.sglang_engine_control.v3\",\"seconds\":{\"recapture\":0.0,\"recapture_by_role\":{},\"swap\":0.0},\"status\":\"reloaded\",\"swapped\":{},\"topology\":{\"attn_dp_size\":2,\"attn_tp_size\":1,\"control_rpc_fanout\":2,\"dp_attention_local_control_broadcast\":true,\"dp_size\":1,\"draft_runners\":1,\"dspark\":true,\"global_dp_size\":2,\"global_rank_count\":2,\"kind\":\"colocated_dp2_tp2_dspark\",\"nnodes\":1,\"pp_size\":1,\"tokenizer_worker_num\":2,\"tp_size\":2},\"tp_rank\":0},{\"adopted\":{},\"attempt\":\"2cbb65d9fbba4f92b808b7d057469a7d\",\"attn_tp_rank\":0,\"baseline\":true,\"drain\":{},\"job\":\"restore-A0\",\"leader_count\":2,\"leader_rank\":3,\"modules\":{},\"pid\":233,\"rank\":1,\"recapture_roles\":[],\"recaptured\":[],\"restore\":true,\"schema_version\":\"nexusprof.sglang_engine_control.v3\",\"seconds\":{\"recapture\":0.0,\"recapture_by_role\":{},\"swap\":0.0},\"status\":\"reloaded\",\"swapped\":{},\"topology\":{\"attn_dp_size\":2,\"attn_tp_size\":1,\"control_rpc_fanout\":2,\"dp_attention_local_control_broadcast\":true,\"dp_size\":1,\"draft_runners\":1,\"dspark\":true,\"global_dp_size\":2,\"global_rank_count\":2,\"kind\":\"colocated_dp2_tp2_dspark\",\"nnodes\":1,\"pp_size\":1,\"tokenizer_worker_num\":2,\"tp_size\":2},\"tp_rank\":1}],\"missing_ranks\":[],\"message\":\"engine control DP leader 3 is not present among its rank evidence [1]\",\"tokenizers_resumed\":true}",
+  "schema_version": "nexusprof.window_engine_control.v1",
+  "status": "http_error",
+  "tier": {
+    "base": "38ce94e1",
+    "checkpoint_path": "/data/models/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "checkpoint_sha256": "7258d4dbb8ac1ce9860cfdea46d1e9a0bda60ba593e049ccfd1318285a182e1b",
+    "image": "sha256:bc9c6e337f99e492ef4e95d94b2b3474b718c0fd7071db9f8550f0346032fdc7",
+    "layer_count": 40,
+    "win_scope": "served"
+  },
+  "window": "A0"
+}

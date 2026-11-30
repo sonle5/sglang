@@ -1,0 +1,4279 @@
+{
+ "candidate": {
+  "name": "stock_forward",
+  "sha256": "ee22d800920551d08f279b1c5bec7c7384851339cc6fbc4bb285a42b4af19727",
+  "stock_forward": true
+ },
+ "engine": "dsv41",
+ "job": "job-fef8c9c033cf45e995acbd04ce910c5c",
+ "probe": {
+  "healthy": true,
+  "probe": "/health_generate",
+  "reason": null,
+  "refused": false
+ },
+ "restore": {
+  "attempt": "d86d421a95534ee983a549cda153f649",
+  "control_fanout": 1,
+  "expected_ranks": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "leader_count": 4,
+  "message": "",
+  "missing_ranks": [],
+  "prepared": {
+   "op": "d86d421a95534ee983a549cda153f649",
+   "prepared": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  "progress_gate": {
+   "evidence": {
+    "0": "fresh_idle",
+    "1": "fresh_idle",
+    "2": "fresh_idle",
+    "3": "fresh_idle"
+   },
+   "ranks": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "seconds": 0.00013288698391988873
+  },
+  "quiesced": {
+   "0": 8,
+   "1": 8,
+   "2": 8,
+   "3": 8
+  },
+  "rank_count": 4,
+  "ranks": [
+   {
+    "adopted": {},
+    "attempt": "d86d421a95534ee983a549cda153f649",
+    "attn_tp_rank": 0,
+    "forward": {
+     "baseline_forward_attr": "_nexusprof_baseline_forward",
+     "restored": true
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c-restore",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 130249679452016,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 130251399238608,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 130249679452016,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 130251399238608,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 0,
+    "modules": {},
+    "pid": 422,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 0,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": true,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 8.868324080016464,
+     "recapture_by_role": {
+      "dspark_draft": 2.180022420361638e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 8.688439347984968
+     },
+     "swap": 0.000820618006400764
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 0
+   },
+   {
+    "adopted": {},
+    "attempt": "d86d421a95534ee983a549cda153f649",
+    "attn_tp_rank": 0,
+    "forward": {
+     "baseline_forward_attr": "_nexusprof_baseline_forward",
+     "restored": true
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c-restore",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 139411928369344,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 139412492472576,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 139411928369344,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 139412492472576,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 1,
+    "modules": {},
+    "pid": 423,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 1,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": true,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 8.868263392010704,
+     "recapture_by_role": {
+      "dspark_draft": 2.280023181810975e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 8.833890659996541
+     },
+     "swap": 0.0008267189841717482
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 1
+   },
+   {
+    "adopted": {},
+    "attempt": "d86d421a95534ee983a549cda153f649",
+    "attn_tp_rank": 0,
+    "forward": {
+     "baseline_forward_attr": "_nexusprof_baseline_forward",
+     "restored": true
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c-restore",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 123165682401056,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 123165677737152,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 123165682401056,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 123165677737152,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 2,
+    "modules": {},
+    "pid": 424,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 2,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": true,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 8.868266371020582,
+     "recapture_by_role": {
+      "dspark_draft": 2.4600012693554163e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 8.864615186001174
+     },
+     "swap": 0.0007973689935170114
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 2
+   },
+   {
+    "adopted": {},
+    "attempt": "d86d421a95534ee983a549cda153f649",
+    "attn_tp_rank": 0,
+    "forward": {
+     "baseline_forward_attr": "_nexusprof_baseline_forward",
+     "restored": true
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c-restore",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 126607589534288,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 126607589590224,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 126607589534288,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 126607589590224,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 3,
+    "modules": {},
+    "pid": 425,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 3,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 5,
+       "target_verify": 5
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": true,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 8.868321551010013,
+     "recapture_by_role": {
+      "dspark_draft": 1.7310085240751505e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 8.739509942999575
+     },
+     "swap": 0.0008239969902206212
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": null,
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 3
+   }
+  ],
+  "relayed_by": 8575,
+  "scheduler_drain": {
+   "records": [
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 8,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221223911272205,
+     "pid": 422,
+     "rank": 0,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 8,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221223911300855,
+     "pid": 423,
+     "rank": 1,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 8,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221223911289385,
+     "pid": 424,
+     "rank": 2,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 8,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221223911311524,
+     "pid": 425,
+     "rank": 3,
+     "schema_version": "nexusprof.forward_progress.v1"
+    }
+   ]
+  },
+  "scheduler_pause": {
+   "method": "nexusprof_pause_generation",
+   "mode": "in_place"
+  },
+  "schedulers_resumed": true,
+  "seconds": 9.933779342012713,
+  "served_by": 8574,
+  "status": 200,
+  "success": true
+ },
+ "seconds": {
+  "restore": 9.933779342012713,
+  "swap": 8.53618475800613
+ },
+ "swap": {
+  "attempt": "d364c67beb2d48c99bec219a41930ea4",
+  "control_fanout": 1,
+  "expected_ranks": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "leader_count": 4,
+  "message": "",
+  "missing_ranks": [],
+  "prepared": {
+   "op": "d364c67beb2d48c99bec219a41930ea4",
+   "prepared": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  "progress_gate": {
+   "evidence": {
+    "0": "fresh_idle",
+    "1": "fresh_idle",
+    "2": "fresh_idle",
+    "3": "fresh_idle"
+   },
+   "ranks": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "seconds": 0.00013744700117968023
+  },
+  "quiesced": {
+   "0": 7,
+   "1": 7,
+   "2": 7,
+   "3": 7
+  },
+  "rank_count": 4,
+  "ranks": [
+   {
+    "adopted": {},
+    "attempt": "d364c67beb2d48c99bec219a41930ea4",
+    "attn_tp_rank": 0,
+    "forward": {
+     "installed": true,
+     "path": "stock:sglang.srt.models.deepseek_v4.DeepseekV4ForCausalLM.forward",
+     "sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280"
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 130249679452016,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 130251399238608,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 130249679452016,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 130249687870560,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 130251399238608,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 0,
+    "modules": {},
+    "pid": 422,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 0,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": false,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 7.464195333013777,
+     "recapture_by_role": {
+      "dspark_draft": 2.7600035537034273e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 7.218078550009523
+     },
+     "swap": 0.0008564979943912476
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 0
+   },
+   {
+    "adopted": {},
+    "attempt": "d364c67beb2d48c99bec219a41930ea4",
+    "attn_tp_rank": 0,
+    "forward": {
+     "installed": true,
+     "path": "stock:sglang.srt.models.deepseek_v4.DeepseekV4ForCausalLM.forward",
+     "sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280"
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 139411928369344,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 139412492472576,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 139411928369344,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 139411630106160,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 139412492472576,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 1,
+    "modules": {},
+    "pid": 423,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 1,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": false,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 7.464239853987237,
+     "recapture_by_role": {
+      "dspark_draft": 2.4799956008791924e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 7.370623135997448
+     },
+     "swap": 0.000877267011674121
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 1
+   },
+   {
+    "adopted": {},
+    "attempt": "d364c67beb2d48c99bec219a41930ea4",
+    "attn_tp_rank": 0,
+    "forward": {
+     "installed": true,
+     "path": "stock:sglang.srt.models.deepseek_v4.DeepseekV4ForCausalLM.forward",
+     "sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280"
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 123165682401056,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 123165677737152,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 123165682401056,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 123163501376576,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 123165677737152,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 2,
+    "modules": {},
+    "pid": 424,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 2,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": false,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 7.4642048540117685,
+     "recapture_by_role": {
+      "dspark_draft": 2.1099986042827368e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 7.4573689849930815
+     },
+     "swap": 0.0008078679966274649
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 2
+   },
+   {
+    "adopted": {},
+    "attempt": "d364c67beb2d48c99bec219a41930ea4",
+    "attn_tp_rank": 0,
+    "forward": {
+     "installed": true,
+     "path": "stock:sglang.srt.models.deepseek_v4.DeepseekV4ForCausalLM.forward",
+     "sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280"
+    },
+    "job": "job-fef8c9c033cf45e995acbd04ce910c5c",
+    "kv_pools": {
+     "after": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 126607589534288,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 126607589590224,
+       "size": 1608192
+      }
+     },
+     "before": {
+      "dspark_draft_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "dspark_draft_pool": {
+       "data_ptr": null,
+       "object_id": 126607589534288,
+       "size": 1608192
+      },
+      "shared_target_allocator": true,
+      "shared_target_pool": false,
+      "target_allocator": {
+       "data_ptr": null,
+       "object_id": 126607589605296,
+       "size": 1608192
+      },
+      "target_pool": {
+       "data_ptr": null,
+       "object_id": 126607589590224,
+       "size": 1608192
+      }
+     }
+    },
+    "leader_count": 4,
+    "leader_rank": 3,
+    "modules": {},
+    "pid": 425,
+    "prepare_group": [
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": false,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "prepare",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "rank": 3,
+    "recapture_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "graphs_after": {
+       "dspark_draft_decode": 3,
+       "target_decode": 4,
+       "target_verify": 4
+      },
+      "graphs_before": {
+       "dspark_draft_decode": 3,
+       "target_decode": 1,
+       "target_verify": 1
+      },
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "recaptured": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_recapture.v1",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "recapture_phases": [
+     "target:0:decode"
+    ],
+    "recapture_roles": [
+     "target_verify"
+    ],
+    "recaptured": [
+     "target_verify"
+    ],
+    "restore": false,
+    "schema_version": "nexusprof.sglang_engine_control.v3",
+    "seconds": {
+     "recapture": 7.46420792301069,
+     "recapture_by_role": {
+      "dspark_draft": 1.9400031305849552e-06,
+      "roles": [
+       "target_verify"
+      ],
+      "target": 7.337920599005884
+     },
+     "swap": 0.0007945089892018586
+    },
+    "status": "reloaded",
+    "swap_group": [
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 0,
+      "rank": 0,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 1,
+      "rank": 1,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 2,
+      "rank": 2,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     },
+     {
+      "error": null,
+      "forward_installed": true,
+      "forward_sha256": "91f3d14da66fe6c9a4c186593b8ce65f4378a7e97462513bb06f31136e125280",
+      "leader_count": 4,
+      "leader_rank": 3,
+      "rank": 3,
+      "recapture_roles": [
+       "target_verify"
+      ],
+      "schema_version": "nexusprof.sglang_hot_reload_transaction.v1",
+      "stage": "swap",
+      "topology": {
+       "attn_dp_size": 4,
+       "attn_tp_size": 1,
+       "control_rpc_fanout": 1,
+       "dp_attention_local_control_broadcast": false,
+       "dp_size": 1,
+       "draft_runners": 1,
+       "dspark": true,
+       "global_dp_size": 4,
+       "global_rank_count": 4,
+       "kind": "colocated_attention_dp_dspark",
+       "nnodes": 1,
+       "pp_size": 1,
+       "tokenizer_worker_num": 2,
+       "tp_size": 4
+      }
+     }
+    ],
+    "topology": {
+     "attn_dp_size": 4,
+     "attn_tp_size": 1,
+     "control_rpc_fanout": 1,
+     "dp_attention_local_control_broadcast": false,
+     "dp_size": 1,
+     "draft_runners": 1,
+     "dspark": true,
+     "global_dp_size": 4,
+     "global_rank_count": 4,
+     "kind": "colocated_attention_dp_dspark",
+     "nnodes": 1,
+     "pp_size": 1,
+     "tokenizer_worker_num": 2,
+     "tp_size": 4
+    },
+    "tp_rank": 3
+   }
+  ],
+  "relayed_by": 8575,
+  "scheduler_drain": {
+   "records": [
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 7,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221214375681171,
+     "pid": 422,
+     "rank": 0,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 7,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221214375691721,
+     "pid": 423,
+     "rank": 1,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 7,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221214375712001,
+     "pid": 424,
+     "rank": 2,
+     "schema_version": "nexusprof.forward_progress.v1"
+    },
+    {
+     "covers_draft_verify": true,
+     "direct": {
+      "num_queue_reqs": 0,
+      "num_running_reqs": 0
+     },
+     "drained": true,
+     "forward_ct": 7,
+     "gauges": {
+      "sglang:num_queue_reqs": 0,
+      "sglang:num_running_reqs": 0
+     },
+     "idle": true,
+     "monotonic_ns": 221214375702941,
+     "pid": 425,
+     "rank": 3,
+     "schema_version": "nexusprof.forward_progress.v1"
+    }
+   ]
+  },
+  "scheduler_pause": {
+   "method": "nexusprof_pause_generation",
+   "mode": "in_place"
+  },
+  "schedulers_resumed": true,
+  "seconds": 8.53618475800613,
+  "served_by": 8574,
+  "status": 200,
+  "success": true
+ }
+}

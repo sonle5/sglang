@@ -1,0 +1,37 @@
+# A setup image: this fork's SGLang engine at COMMIT plus compiler_adapter
+# from the same commit. The nexus-compiler builder builds it with this
+# repository at COMMIT as the context (repository root, not compiler_adapter/)
+# and --build-arg COMMIT=<commit>.
+#
+# What comes from where:
+# - From BASE (unchanged): ROCm, torch, triton, aiter, every Python
+#   dependency, the Rust toolchain and the AOT kernels
+#   (python/sglang/kernels/aot, built by docker/rocm.Dockerfile into
+#   site-packages). BASE is the published MI355X (gfx950, ROCm 10) image
+#   lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261129, built from SGLang
+#   332d662a9aa2017e408b9dbddf528ef040a3fe74.
+# - From this commit: python/ and rust/, replacing the base's copies, and
+#   reinstalled editable without dependencies the way docker/rocm.Dockerfile
+#   installs them (pyproject_other.toml, so the Rust "multimodal" extension
+#   is rebuilt from rust/); then compiler_adapter.
+# A change to dependencies or to the AOT kernels at COMMIT is not picked up;
+# that needs a new BASE.
+ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:e905450bfd3d4021c1fb7174f5de10c0be99392ab4c21ac9b3f2078a2d9c2cf3
+FROM ${BASE}
+ARG COMMIT
+RUN test -n "${COMMIT}" || { echo "--build-arg COMMIT=<commit> is required" >&2; exit 1; }
+LABEL org.opencontainers.image.source="https://github.com/sonle5/sglang" \
+      org.opencontainers.image.revision="${COMMIT}"
+WORKDIR /sgl-workspace/sglang
+RUN rm -rf python rust
+COPY python python
+COPY rust rust
+# No .git in the context, so setuptools_scm is given the version.
+RUN cp python/pyproject_other.toml python/pyproject.toml \
+ && SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+g${COMMIT}" \
+    python3 -m pip install --no-deps --no-cache-dir -e python \
+ && python3 -c "import sglang; assert sglang.__file__.startswith('/sgl-workspace/sglang/python/'), sglang.__file__"
+COPY compiler_adapter /tmp/compiler_adapter
+RUN python3 -m pip install --no-deps --no-cache-dir /tmp/compiler_adapter \
+ && rm -rf /tmp/compiler_adapter \
+ && python3 -c "from importlib.metadata import entry_points; names = {e.name: e.value for e in entry_points(group='sglang.srt.plugins')}; assert names.get('nexusprof_engine_control') == 'compiler_adapter.plugin:install', names; assert names.get('nexusprof_sglang_steps') == 'compiler_adapter.step_plugin:install', names"
