@@ -1,7 +1,8 @@
 """The engine's rank, DP and attention-DP topology."""
+
 from __future__ import annotations
 
-from .constants import ATTENTION_DP_TOPOLOGY, _PUBLISHING_PAUSE_MODES
+from .constants import _PUBLISHING_PAUSE_MODES, ATTENTION_DP_TOPOLOGY
 from .errors import ControlRefusal
 from .graphs import _draft_runners
 
@@ -27,9 +28,8 @@ def global_dp_size(parallel) -> int:
     """The run-wide scheduler count, not one scheduler's local view."""
     count = getattr(parallel, "num_dp_ranks", None)
     if count is None:
-        count = (
-            int(getattr(parallel, "dp_size", 1))
-            * int(getattr(parallel, "attn_dp_size", 1))
+        count = int(getattr(parallel, "dp_size", 1)) * int(
+            getattr(parallel, "attn_dp_size", 1)
         )
     return int(count)
 
@@ -47,20 +47,19 @@ def dp_leader_rank(parallel) -> int:
         )
     dp_rank = getattr(parallel, "dp_rank", None)
     replica_offset = (
-        0 if dp_rank is None
-        else int(dp_rank) * int(getattr(parallel, "tp_size", 1))
+        0 if dp_rank is None else int(dp_rank) * int(getattr(parallel, "tp_size", 1))
     )
     tp_rank = int(getattr(parallel, "tp_rank", 0))
     attn_tp_rank = int(getattr(parallel, "attn_tp_rank", 0))
     return replica_offset + tp_rank - attn_tp_rank
 
 
-def engine_topology(
-        scheduler, parallel, *, tokenizer_workers: int) -> dict:
+def engine_topology(scheduler, parallel, *, tokenizer_workers: int) -> dict:
     """The leader/rank contract written into every reload record."""
     a2 = attention_dp_enabled(parallel)
-    local_control = bool(getattr(
-        parallel, "enable_dp_attention_local_control_broadcast", False))
+    local_control = bool(
+        getattr(parallel, "enable_dp_attention_local_control_broadcast", False)
+    )
     return {
         "kind": ATTENTION_DP_TOPOLOGY if a2 else "single_rank",
         "global_rank_count": global_rank_count(parallel),
@@ -76,8 +75,7 @@ def engine_topology(
         "draft_runners": len(_draft_runners(scheduler)),
         "dp_attention_local_control_broadcast": local_control,
         "control_rpc_fanout": (
-            getattr(parallel, "attn_dp_size", 1)
-            if a2 and local_control else 1
+            getattr(parallel, "attn_dp_size", 1) if a2 and local_control else 1
         ),
     }
 
@@ -86,8 +84,7 @@ def _control_rpc_fanout(parallel) -> int:
     """RPC roots needed to make SGLang's own broadcast reach every rank."""
     if not attention_dp_enabled(parallel):
         return 1
-    if getattr(
-            parallel, "enable_dp_attention_local_control_broadcast", False):
+    if getattr(parallel, "enable_dp_attention_local_control_broadcast", False):
         return getattr(parallel, "attn_dp_size", 1)
     return 1
 
@@ -111,5 +108,6 @@ def _require_collective_swap_pause_mode(mode: str) -> str:
             "which skips run_batch and on_idle; only "
             f"modes {sorted(_PUBLISHING_PAUSE_MODES)!r} are verified to "
             "keep the "
-            "forward-progress writer running")
+            "forward-progress writer running"
+        )
     return mode

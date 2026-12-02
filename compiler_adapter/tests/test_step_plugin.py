@@ -17,11 +17,14 @@ class _Mode(SimpleNamespace):
 
 def _batch(mode, *, reqs, extend=(), prefix=(), forward_iter=None):
     return SimpleNamespace(
-        forward_mode=_Mode(name=mode), reqs=[SimpleNamespace(rid=f"r{i}")
-                                             for i in range(reqs)],
-        extend_lens=list(extend), prefix_lens=list(prefix),
-        decoding_reqs=None, forward_iter=forward_iter,
-        spec_algorithm=SimpleNamespace(is_none=lambda: False))
+        forward_mode=_Mode(name=mode),
+        reqs=[SimpleNamespace(rid=f"r{i}") for i in range(reqs)],
+        extend_lens=list(extend),
+        prefix_lens=list(prefix),
+        decoding_reqs=None,
+        forward_iter=forward_iter,
+        spec_algorithm=SimpleNamespace(is_none=lambda: False),
+    )
 
 
 def test_the_collector_keeps_the_batch_error(tmp_path):
@@ -31,8 +34,7 @@ def test_the_collector_keeps_the_batch_error(tmp_path):
         raise RuntimeError("illegal memory access")
 
     with pytest.raises(RuntimeError, match="illegal memory"):
-        collector.around_run_batch(boom, SimpleNamespace(),
-                                   _batch("DECODE", reqs=1))
+        collector.around_run_batch(boom, SimpleNamespace(), _batch("DECODE", reqs=1))
     (step,) = step_plugin.read_membership(tmp_path)["steps"]
     assert step["status"] == "exception"
 

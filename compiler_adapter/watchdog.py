@@ -1,4 +1,5 @@
 """The forward watchdog that stops an engine a swap left hung."""
+
 from __future__ import annotations
 
 import math
@@ -43,9 +44,7 @@ class _ForwardWatchdog:
         self._last_idle = None
         self._last_progress_at = None
         self._fired = False
-        self._expected_counts = {
-            str(rank): None for rank in sorted(expected_ranks)
-        }
+        self._expected_counts = {str(rank): None for rank in sorted(expected_ranks)}
 
     @staticmethod
     def _counts(counts) -> dict[str, int | None]:
@@ -55,9 +54,7 @@ class _ForwardWatchdog:
             if isinstance(count, bool) or not isinstance(count, int):
                 raise ValueError("forward_ct must be an integer")
             normalized[str(rank)] = count
-        return dict(sorted(
-            normalized.items(), key=lambda item: int(item[0])
-        ))
+        return dict(sorted(normalized.items(), key=lambda item: int(item[0])))
 
     @staticmethod
     def _idle(idle, ranks) -> dict[str, bool]:
@@ -69,9 +66,7 @@ class _ForwardWatchdog:
             normalized[str(rank)] = value
         if set(normalized) != set(ranks):
             raise ValueError("forward_ct and idle must name the same ranks")
-        return dict(sorted(
-            normalized.items(), key=lambda item: int(item[0])
-        ))
+        return dict(sorted(normalized.items(), key=lambda item: int(item[0])))
 
     def start(self) -> None:
         if self._thread is not None:
@@ -202,7 +197,5 @@ def _watchdog_seconds() -> float:
             f"{WATCHDOG_SECONDS_ENV} must be a positive finite number"
         ) from error
     if not math.isfinite(value) or value <= 0:
-        raise ValueError(
-            f"{WATCHDOG_SECONDS_ENV} must be a positive finite number"
-        )
+        raise ValueError(f"{WATCHDOG_SECONDS_ENV} must be a positive finite number")
     return value

@@ -10,7 +10,8 @@
  "http_app": "compiler_adapter.http_app:app",
  "tested_sglang_commits": {
   "2815eed49c94dbc3266fb5dc4b01c61fc8eb73ca": "GPU, before the move: the in-repo nexus-compiler adapter served its tiers on alpha 2026-11-21 in localhost/sglang-rocm-rust@sha256:5ab8a539, derived from lmsysorg/sglang-rocm@sha256:b28fe77a (tests/fixtures/tiers_alpha_20261121). Not this package, not this Containerfile.",
-  "80dc25fdc0b3e8d8c52c53f8878b9c71189db0e6": "CPU only: compiler_adapter/tests, including test_sglang_source.py, which resolves every compat import, used attribute and hook target in this commit's python/sglang source and runs its auth middleware against the route. No engine boot."
+  "80dc25fdc0b3e8d8c52c53f8878b9c71189db0e6": "CPU only: compiler_adapter/tests, including test_sglang_source.py, which resolves every compat import, used attribute and hook target in this commit's python/sglang source and runs its auth middleware against the route. No engine boot.",
+  "fb3c2f277b389a9b077080fbf0d73316a2d5f398": "CPU only: compiler_adapter/tests (119 passed), including test_sglang_source.py against this commit's python/sglang source, on fork main 64beae2f9f. No image built, no engine boot."
  },
- "untested": "No image has been built from compiler_adapter/Containerfile and nothing in it has run on a GPU; GPU conformance (#405 done-when) is open."
+ "untested": "No image has been built from compiler_adapter/Containerfile (BASE lmsysorg/sglang-rocm@sha256:9e8f3e79, all Rust extensions built from the commit) and nothing in it has run on a GPU; nexus-compiler turn 0 builds and boots the first one. GPU conformance (#405 done-when) is open."
 }

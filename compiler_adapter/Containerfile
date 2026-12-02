@@ -5,32 +5,54 @@
 #
 # What comes from where:
 # - From BASE (unchanged): ROCm, torch, triton, aiter, every Python
-#   dependency, the Rust toolchain and the AOT kernels
-#   (python/sglang/kernels/aot, built by docker/rocm.Dockerfile into
+#   dependency (sgl-deepseek-recipe 0.2.2 included) and the AOT kernels
+#   (python/sglang/kernels/aot 0.4.12, built by docker/rocm.Dockerfile into
 #   site-packages). BASE is the published MI355X (gfx950, ROCm 10) image
-#   lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261129, built from SGLang
-#   332d662a9aa2017e408b9dbddf528ef040a3fe74.
+#   lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202, built from SGLang
+#   00112d6981e1494a7256324de789ad630c23eb04.
 # - From this commit: python/ and rust/, replacing the base's copies, and
 #   reinstalled editable without dependencies the way docker/rocm.Dockerfile
-#   installs them (pyproject_other.toml, so the Rust "multimodal" extension
-#   is rebuilt from rust/); then compiler_adapter.
-# A change to dependencies or to the AOT kernels at COMMIT is not picked up;
-# that needs a new BASE.
-ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:e905450bfd3d4021c1fb7174f5de10c0be99392ab4c21ac9b3f2078a2d9c2cf3
+#   installs them (pyproject_other.toml) but with no Rust extension; then
+#   every Rust extension rust_image/build_rust_extensions.py names, built
+#   from rust/ and its Cargo.lock files with Rust 1.92.0 (the channel
+#   rust/rust-toolchain.toml pins) and installed as bundled modules, so a
+#   boot imports them without cargo or a network (rust_image/check_offline.py
+#   fails the build otherwise); then compiler_adapter.
+# Any other change to dependencies or to the AOT kernels at COMMIT is not
+# picked up; that needs a new BASE. Crates are fetched with cargo fetch
+# --locked, which checks each crate against the commit's Cargo.lock; the
+# builds then run with CARGO_NET_OFFLINE.
+ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:9e8f3e796f74a82df24565fd7ae7a85219664a2fd06ed397fa02d96f8d6de674
 FROM ${BASE}
 ARG COMMIT
 RUN test -n "${COMMIT}" || { echo "--build-arg COMMIT=<commit> is required" >&2; exit 1; }
 LABEL org.opencontainers.image.source="https://github.com/sonle5/sglang" \
       org.opencontainers.image.revision="${COMMIT}"
+RUN curl -fsSL -o /tmp/rust.tar.xz https://static.rust-lang.org/dist/rust-1.92.0-x86_64-unknown-linux-gnu.tar.xz \
+ && echo "d2ccef59dd9f7439f2c694948069f789a044dc1addcc0803613232af8f88ee0c  /tmp/rust.tar.xz" | sha256sum -c - \
+ && mkdir /tmp/rust && tar -xJf /tmp/rust.tar.xz -C /tmp/rust --strip-components=1 \
+ && /tmp/rust/install.sh --prefix=/opt/rust-1.92.0 --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
+ && rm -rf /tmp/rust /tmp/rust.tar.xz
 WORKDIR /sgl-workspace/sglang
 RUN rm -rf python rust
 COPY python python
 COPY rust rust
 # No .git in the context, so setuptools_scm is given the version.
 RUN cp python/pyproject_other.toml python/pyproject.toml \
- && SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+g${COMMIT}" \
+ && SGLANG_BUILD_RUST_EXTS=none SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+g${COMMIT}" \
     python3 -m pip install --no-deps --no-cache-dir -e python \
  && python3 -c "import sglang; assert sglang.__file__.startswith('/sgl-workspace/sglang/python/'), sglang.__file__"
+COPY compiler_adapter/rust_image /tmp/rust-image
+# CARGO_HOME holds the fetched crates; it is removed with the toolchain.
+RUN cd rust \
+ && export PATH=/opt/rust-1.92.0/bin:$PATH CARGO_HOME=/tmp/cargo-home \
+ && cargo fetch --locked \
+ && cargo fetch --locked --manifest-path sglang-radix-tree/Cargo.toml \
+ && CARGO_NET_OFFLINE=true SGLANG_CACHE_DIR=/tmp/rust-build python3 /tmp/rust-image/build_rust_extensions.py \
+ && python3 /tmp/rust-image/check_offline.py \
+ && rm -rf /tmp/rust-build /tmp/rust-image /tmp/cargo-home /opt/rust-1.92.0
+# A boot never builds a Rust extension; a missing one fails instead.
+ENV SGLANG_RUST_BUILD_MODE=never
 COPY compiler_adapter /tmp/compiler_adapter
 RUN python3 -m pip install --no-deps --no-cache-dir /tmp/compiler_adapter \
  && rm -rf /tmp/compiler_adapter \

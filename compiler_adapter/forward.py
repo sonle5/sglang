@@ -1,4 +1,5 @@
 """The forward swap, the boot state and the restore."""
+
 from __future__ import annotations
 
 import functools
@@ -7,10 +8,10 @@ import inspect
 import json
 import marshal
 import os
-from pathlib import Path
 import sys
 import types
 import weakref
+from pathlib import Path
 
 from . import compat
 from .constants import (
@@ -46,15 +47,11 @@ def _control_root(control_root=None) -> Path:
 def _source_path(raw: str, control_root) -> Path:
     relative = Path(raw)
     if relative.is_absolute() or ".." in relative.parts:
-        raise Refused(
-            f"staged source must be relative under {OUTPUT_DIR_ENV}: {raw}"
-        )
+        raise Refused(f"staged source must be relative under {OUTPUT_DIR_ENV}: {raw}")
     root = _control_root(control_root).resolve()
     path = (root / relative).resolve()
     if not path.is_relative_to(root):
-        raise Refused(
-            f"staged source escapes {OUTPUT_DIR_ENV}: {raw}"
-        )
+        raise Refused(f"staged source escapes {OUTPUT_DIR_ENV}: {raw}")
     return path
 
 
@@ -72,10 +69,12 @@ def _class_forward(model):
     reason = (
         "the model has an instance forward override, so its served "
         "forward is not its class's; restore it first"
-        if "forward" in vars(model) else
-        f"{type(model).__qualname__}.forward is not a Python function: "
+        if "forward" in vars(model)
+        else f"{type(model).__qualname__}.forward is not a Python function: "
         f"{type(function).__name__}"
-        if not isinstance(function, types.FunctionType) else None)
+        if not isinstance(function, types.FunctionType)
+        else None
+    )
     if reason is not None:
         raise Refused(f"no stock forward: {reason}")  # gate: containment:407
     return function
@@ -90,8 +89,8 @@ def stock_forward_digest(model) -> str:
     cls = type(model)
     code = _innermost(_class_forward(model)).__code__
     return hashlib.sha256(
-        f"{cls.__module__}.{cls.__qualname__}\0".encode()
-        + marshal.dumps(code)).hexdigest()
+        f"{cls.__module__}.{cls.__qualname__}\0".encode() + marshal.dumps(code)
+    ).hexdigest()
 
 
 def _stock_forward(model) -> dict:
@@ -105,12 +104,16 @@ def _stock_forward(model) -> dict:
     """
     function = _class_forward(model)
     candidate = types.FunctionType(
-        function.__code__, function.__globals__, function.__name__,
-        function.__defaults__, function.__closure__)
+        function.__code__,
+        function.__globals__,
+        function.__name__,
+        function.__defaults__,
+        function.__closure__,
+    )
     candidate.__kwdefaults__ = function.__kwdefaults__
-    candidate.__dict__.update({
-        key: value for key, value in vars(function).items()
-        if key != "__wrapped__"})
+    candidate.__dict__.update(
+        {key: value for key, value in vars(function).items() if key != "__wrapped__"}
+    )
     candidate.__qualname__ = function.__qualname__
     candidate.__module__ = function.__module__
     candidate.__doc__ = function.__doc__
@@ -123,7 +126,9 @@ def _stock_forward(model) -> dict:
 
 
 def _prepare_forward(
-        control_root, forward: str, forward_sha256: str,
+    control_root,
+    forward: str,
+    forward_sha256: str,
 ) -> dict:
     """Read and identify one staged forward file without executing it."""
     path = _source_path(forward, control_root)
@@ -132,8 +137,7 @@ def _prepare_forward(
     source = path.read_bytes()
     found = hashlib.sha256(source).hexdigest()
     if found != forward_sha256:
-        raise Refused(
-            f"forward source is {found}, not {forward_sha256}")
+        raise Refused(f"forward source is {found}, not {forward_sha256}")
     return {
         "path": forward,
         "origin": str(path),
@@ -153,7 +157,9 @@ def _exec_forward(prepared: dict, *, job: str, attempt: str, rank: int):
     try:
         exec(
             compile(
-                prepared["source"], prepared["origin"], "exec",
+                prepared["source"],
+                prepared["origin"],
+                "exec",
                 dont_inherit=True,
             ),
             namespace,
@@ -191,8 +197,7 @@ def _label(path, member: bool = False) -> str:
         return path
     parent, key = path
     try:
-        shown = (str(key) if type(key) in (str, int) and not member
-                 else repr(key)[:80])
+        shown = str(key) if type(key) in (str, int) and not member else repr(key)[:80]
     except Exception:
         shown = f"<unnamed {type(key).__name__}>"
     return f"{_label(parent)}.{shown}"
@@ -203,7 +208,8 @@ def _is_code(value) -> bool:
     into a class, unlike the counters, flags and singletons the engine's
     runtime sets on it."""
     return inspect.isroutine(value) or isinstance(
-        value, (classmethod, staticmethod, property))
+        value, (classmethod, staticmethod, property)
+    )
 
 
 def _boot_state(model) -> list:
@@ -233,7 +239,8 @@ def _boot_state(model) -> list:
     named = (
         model.named_modules()
         if callable(getattr(model, "named_modules", None))
-        else [("", model)])
+        else [("", model)]
+    )
     state, seen, classes = [], set(), {}
     own = __name__.partition(".")[0]
 
@@ -243,48 +250,77 @@ def _boot_state(model) -> list:
             path, value = pending.pop()
             # type(), not isinstance: an object's __class__ can be a
             # property that warns or fails.
-            kind = next((name for name, base in (
-                ("dict", dict), ("list", list), ("set", set),
-                ("tuple", (tuple, frozenset)))
-                if issubclass(type(value), base)), None)
+            kind = next(
+                (
+                    name
+                    for name, base in (
+                        ("dict", dict),
+                        ("list", list),
+                        ("set", set),
+                        ("tuple", (tuple, frozenset)),
+                    )
+                    if issubclass(type(value), base)
+                ),
+                None,
+            )
             if kind is None:
                 for cls in type(value).__mro__:
-                    if (cls is not object and id(cls) not in classes
-                            and str(cls.__module__).partition(".")[0] != own):
+                    if (
+                        cls is not object
+                        and id(cls) not in classes
+                        and str(cls.__module__).partition(".")[0] != own
+                    ):
                         classes[id(cls)] = cls
             elif id(value) not in seen:
                 seen.add(id(value))
-                items = (dict(enumerate(value)) if kind == "tuple"
-                         else _entries(kind, value))
+                items = (
+                    dict(enumerate(value)) if kind == "tuple" else _entries(kind, value)
+                )
                 if kind != "tuple":
-                    state.append((path, kind, value, items,
-                                  skip if value is top else frozenset()))
-                pending.extend(((path, key), item)
-                               for key, item in items.items()
-                               if kind != "set")
-                pending.extend((path, item) for item in items
-                               if kind == "set")
+                    state.append(
+                        (
+                            path,
+                            kind,
+                            value,
+                            items,
+                            skip if value is top else frozenset(),
+                        )
+                    )
+                pending.extend(
+                    ((path, key), item) for key, item in items.items() if kind != "set"
+                )
+                pending.extend((path, item) for item in items if kind == "set")
 
     exact = set()
     for name, submodule in named:
-        hold(f"model.{name}" if name else "model", vars(submodule),
-             frozenset({"forward", BASELINE_FORWARD_ATTR})
-             if submodule is model else frozenset())
+        hold(
+            f"model.{name}" if name else "model",
+            vars(submodule),
+            frozenset({"forward", BASELINE_FORWARD_ATTR})
+            if submodule is model
+            else frozenset(),
+        )
         hold("", submodule)
         exact.update(id(cls) for cls in type(submodule).__mro__)
     for cls in classes.values():
-        state.append((f"{cls.__module__}.{cls.__qualname__}",
-                      "class" if id(cls) in exact else "reached", cls,
-                      _entries("class", cls), frozenset()))
+        state.append(
+            (
+                f"{cls.__module__}.{cls.__qualname__}",
+                "class" if id(cls) in exact else "reached",
+                cls,
+                _entries("class", cls),
+                frozenset(),
+            )
+        )
     for name, module in list(sys.modules.items()):
         namespace = getattr(module, "__dict__", None)
-        if (isinstance(module, types.ModuleType)
-                and isinstance(namespace, dict)
-                and name.partition(".")[0] != own):
-            state.append((name, "module", namespace, dict(namespace),
-                          frozenset()))
-    state.append(("sys.modules", "module", sys.modules, dict(sys.modules),
-                  frozenset()))
+        if (
+            isinstance(module, types.ModuleType)
+            and isinstance(namespace, dict)
+            and name.partition(".")[0] != own
+        ):
+            state.append((name, "module", namespace, dict(namespace), frozenset()))
+    state.append(("sys.modules", "module", sys.modules, dict(sys.modules), frozenset()))
     return state
 
 
@@ -307,8 +343,7 @@ def _return_to(state: list, kept: list | None = None) -> list[str]:
         current = _entries(kind, target)
         keys = [*items, *(key for key in current if key not in items)]
         if target is sys.modules:
-            keys = [key for key in keys
-                    if str(key).partition(".")[0] != own]
+            keys = [key for key in keys if str(key).partition(".")[0] != own]
         differs = False
         for key in keys:
             if key in skip:
@@ -323,8 +358,8 @@ def _return_to(state: list, kept: list | None = None) -> list[str]:
                     kept.append(_label((path, key)))
                 continue
             if kind == "reached" and not any(
-                    _is_code(side[key]) for side in (items, current)
-                    if key in side):
+                _is_code(side[key]) for side in (items, current) if key in side
+            ):
                 if kept is not None:
                     kept.append(_label((path, key)))
                 continue
@@ -350,16 +385,19 @@ def _return_to(state: list, kept: list | None = None) -> list[str]:
     return changed
 
 
-def _swap_forward(model, candidate, undo: list, boot: list | None = None,
-                  ) -> None:
+def _swap_forward(
+    model,
+    candidate,
+    undo: list,
+    boot: list | None = None,
+) -> None:
     """Install ``candidate`` and remember the baseline's instance value.
 
     ``boot`` is the :func:`_boot_state` taken before the candidate's file
     ran; :func:`_restore_forward` returns the engine to it.
     """
     if BASELINE_FORWARD_ATTR in vars(model):
-        raise Refused(
-            "a forward candidate is already installed; restore it first")
+        raise Refused("a forward candidate is already installed; restore it first")
     baseline = model.forward
     if "forward" not in vars(model):
         baseline = _ClassDefinedForwardBaseline(baseline)
@@ -403,10 +441,14 @@ def _around_init_all_cuda_graphs(original, scheduler, *args, **kwargs):
     found = hashlib.sha256(source).hexdigest()
     if found != spec["sha256"]:
         raise RuntimeError(
-            f"banked forward {spec['path']} is {found}, not {spec['sha256']}")
+            f"banked forward {spec['path']} is {found}, not {spec['sha256']}"
+        )
     candidate = _exec_forward(
         {"path": spec["path"], "origin": spec["path"], "source": source},
-        job="banked", attempt="boot", rank=rank)
+        job="banked",
+        attempt="boot",
+        rank=rank,
+    )
     calls = []
 
     def counted(model, *a, **k):
@@ -416,16 +458,16 @@ def _around_init_all_cuda_graphs(original, scheduler, *args, **kwargs):
     _swap_forward(_forward_model(scheduler), counted, [])
     result = original(scheduler, *args, **kwargs)
     active = bool(calls)
-    _write_record(Path(spec["record_dir"]) / f"rank-{rank}.json", {
-        "sha256": found, "rank": rank, "active": active,
-        "capture_calls": len(calls)})
+    _write_record(
+        Path(spec["record_dir"]) / f"rank-{rank}.json",
+        {"sha256": found, "rank": rank, "active": active, "capture_calls": len(calls)},
+    )
     if active:
         print(BANKED_ACTIVATION.format(sha256=found), file=sys.stderr, flush=True)
     return result
 
 
-def _restore_forward(model, undo: list
-                     ) -> tuple[list[str], list[str]] | None:
+def _restore_forward(model, undo: list) -> tuple[list[str], list[str]] | None:
     """Put back the saved instance value and the boot state, then expose a
     rollback. Returns what the candidate had changed outside ``forward``
     and the module names added since that were kept (see

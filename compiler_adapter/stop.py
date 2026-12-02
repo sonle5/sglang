@@ -1,11 +1,10 @@
 """Stopping the engine and confirming the stop."""
+
 from __future__ import annotations
 
 import os
 import signal
 import time
-
-
 
 #: How long a stop is given to take effect before it is escalated. A
 #: SIGQUIT the engine honours lands in well under a second; this is a
@@ -31,8 +30,13 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _stop_confirmed(
-    stop_engine, *, pid: int | None, deadline_seconds: float,
-    alive=None, escalate=None, kill=None,
+    stop_engine,
+    *,
+    pid: int | None,
+    deadline_seconds: float,
+    alive=None,
+    escalate=None,
+    kill=None,
 ) -> dict:
     """Stop the engine and prove it stopped, escalating if it did not.
 

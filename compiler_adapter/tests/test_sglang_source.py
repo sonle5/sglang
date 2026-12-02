@@ -9,9 +9,9 @@ skip when the adapter is installed without the fork beside it.
 
 import ast
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -23,7 +23,8 @@ PYTHON = PACKAGE.parent / "python"
 
 pytestmark = pytest.mark.skipif(
     not (PYTHON / "sglang" / "srt").is_dir(),
-    reason="no SGLang source beside compiler_adapter")
+    reason="no SGLang source beside compiler_adapter",
+)
 
 
 def _module_file(module: str) -> Path | None:
@@ -46,18 +47,17 @@ def _names(body) -> dict[str, ast.AST]:
     """
     names = {}
     for node in body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names[node.name] = node
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            for target in (node.targets if isinstance(node, ast.Assign)
-                           else [node.target]):
+            for target in (
+                node.targets if isinstance(node, ast.Assign) else [node.target]
+            ):
                 if isinstance(target, ast.Name):
                     names.setdefault(target.id, node)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
-                names.setdefault(
-                    (alias.asname or alias.name).split(".")[0], node)
+                names.setdefault((alias.asname or alias.name).split(".")[0], node)
     return names
 
 
@@ -88,8 +88,7 @@ def _compat_imports() -> list[tuple[str, str]]:
     return [
         (node.module, alias.name)
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module.split(".")[0] == "sglang"
+        if isinstance(node, ast.ImportFrom) and node.module.split(".")[0] == "sglang"
         for alias in node.names
     ]
 
@@ -111,14 +110,16 @@ USED = [
     ("sglang.srt.managers.io_struct", "_USE_PICKLE_IPC"),
     ("sglang.srt.managers.io_struct", "msgpack_encode"),
     ("sglang.srt.managers.io_struct", "msgpack_decode"),
-    ("sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
-     "drop_elastic_cuda_graph_state"),
-    ("sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
-     "refresh_deep_gemm_layout_memory_budget"),
-    ("sglang.srt.model_executor.runner_utils.pool",
-     "get_global_graph_memory_pool"),
-    ("sglang.srt.model_executor.runner_utils.pool",
-     "set_global_graph_memory_pool"),
+    (
+        "sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
+        "drop_elastic_cuda_graph_state",
+    ),
+    (
+        "sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
+        "refresh_deep_gemm_layout_memory_budget",
+    ),
+    ("sglang.srt.model_executor.runner_utils.pool", "get_global_graph_memory_pool"),
+    ("sglang.srt.model_executor.runner_utils.pool", "set_global_graph_memory_pool"),
     ("sglang.srt.plugins.hook_registry", "HookType.BEFORE"),
     ("sglang.srt.plugins.hook_registry", "HookType.AFTER"),
     ("sglang.srt.plugins.hook_registry", "HookType.AROUND"),
@@ -165,15 +166,15 @@ def test_the_worker_hook_names_the_class_the_fork_builds():
     method = _names(server_args.body)["get_tokenizer_worker_class"]
     imported = {
         f"{node.module}.{alias.name}"
-        for node in ast.walk(method) if isinstance(node, ast.ImportFrom)
+        for node in ast.walk(method)
+        if isinstance(node, ast.ImportFrom)
         for alias in node.names
     }
-    (returned,) = [node.value.id for node in ast.walk(method)
-                   if isinstance(node, ast.Return)]
-    (worker_class,) = [name for name in imported
-                       if name.endswith("." + returned)]
-    assert constants._TOKENIZER_WORKER_INIT_TARGET == (
-        worker_class + ".__init__")
+    (returned,) = [
+        node.value.id for node in ast.walk(method) if isinstance(node, ast.Return)
+    ]
+    (worker_class,) = [name for name in imported if name.endswith("." + returned)]
+    assert constants._TOKENIZER_WORKER_INIT_TARGET == (worker_class + ".__init__")
 
 
 # The fork's own auth middleware, imported from its source, against the
@@ -203,15 +204,25 @@ print(status(None, "Bearer user"), status("admin", "Bearer user"),
 def test_the_forks_middleware_holds_the_route_to_the_admin_key():
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-        [str(PYTHON), str(PACKAGE.parent)]))
+    env = dict(
+        os.environ, PYTHONPATH=os.pathsep.join([str(PYTHON), str(PACKAGE.parent)])
+    )
     done = subprocess.run(
-        [sys.executable, "-c", AUTH_CHECK], env=env, capture_output=True,
-        text=True, timeout=120)
-    if done.returncode and "ModuleNotFoundError" in done.stderr and (
-            "No module named 'sglang" not in done.stderr):
-        pytest.skip("SGLang's import dependencies are not installed: "
-                    + done.stderr.strip().splitlines()[-1])
+        [sys.executable, "-c", AUTH_CHECK],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if (
+        done.returncode
+        and "ModuleNotFoundError" in done.stderr
+        and ("No module named 'sglang" not in done.stderr)
+    ):
+        pytest.skip(
+            "SGLang's import dependencies are not installed: "
+            + done.stderr.strip().splitlines()[-1]
+        )
     assert done.returncode == 0, done.stderr
     # 403 without an admin key even with the API key; 401 for the API key
     # or no key; 200 only with the admin key.

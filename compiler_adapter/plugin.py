@@ -1,16 +1,21 @@
 """The ``sglang.srt.plugins`` entry point that installs the hooks."""
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import signal
 import sys
 import time
+from pathlib import Path
 
 from . import compat
 from .channel import _announce_control_identity, _control_rank_matches
 from .constants import (
+    _HTTP_SETUP_TARGET,
+    _INIT_ALL_CUDA_GRAPHS_TARGET,
+    _SCHEDULER_INIT_TARGET,
+    _TOKENIZER_WORKER_INIT_TARGET,
     BANKED_ENV,
     LAST_RPC_SCHEMA,
     MODULES_ENV,
@@ -19,10 +24,6 @@ from .constants import (
     SCHEDULER_CONTINUE_RPC_METHOD,
     SCHEDULER_PAUSE_MODE,
     SCHEDULER_PAUSE_RPC_METHOD,
-    _HTTP_SETUP_TARGET,
-    _INIT_ALL_CUDA_GRAPHS_TARGET,
-    _SCHEDULER_INIT_TARGET,
-    _TOKENIZER_WORKER_INIT_TARGET,
 )
 from .forward import _around_init_all_cuda_graphs
 from .hot_reload import hot_reload
@@ -41,13 +42,15 @@ from .topology import (
     global_rank_count,
 )
 
-
 _installed = False
 
 
 def _allowed_prefixes() -> tuple[str, ...]:
-    return tuple(name.strip() for name in
-                 os.environ.get(MODULES_ENV, "").split(",") if name.strip())
+    return tuple(
+        name.strip()
+        for name in os.environ.get(MODULES_ENV, "").split(",")
+        if name.strip()
+    )
 
 
 def install() -> None:
@@ -64,8 +67,9 @@ def install() -> None:
     HookRegistry, HookType = compat.hooks()
 
     if os.environ.get(BANKED_ENV):
-        HookRegistry.register(_INIT_ALL_CUDA_GRAPHS_TARGET,
-                              _around_init_all_cuda_graphs, HookType.AROUND)
+        HookRegistry.register(
+            _INIT_ALL_CUDA_GRAPHS_TARGET, _around_init_all_cuda_graphs, HookType.AROUND
+        )
     if not destination:
         _installed = True
         return
@@ -78,20 +82,19 @@ def install() -> None:
         get_parallel, get_serving = compat.runtime_context()
 
         topology = engine_topology(
-            scheduler, get_parallel(),
+            scheduler,
+            get_parallel(),
             tokenizer_workers=get_serving().tokenizer_worker_num,
         )
         parallel = get_parallel()
         world_group = getattr(scheduler, "world_group", None)
         group = (
-            world_group.cpu_group
-            if world_group is not None else scheduler.tp_cpu_group
+            world_group.cpu_group if world_group is not None else scheduler.tp_cpu_group
         )
         rank = dist.get_rank(group=group)
         leader_count = global_dp_size(parallel)
         if leader_count < 1:
-            raise RuntimeError(
-                "global dp_size must be positive for engine control")
+            raise RuntimeError("global dp_size must be positive for engine control")
         leader_rank = dp_leader_rank(parallel)
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
@@ -102,8 +105,11 @@ def install() -> None:
             return values
 
         def bound(
-            *, restore: bool = False,
-            job: str, attempt: str, recapture_roles: str | None = None,
+            *,
+            restore: bool = False,
+            job: str,
+            attempt: str,
+            recapture_roles: str | None = None,
             forward: str | None = None,
             forward_sha256: str | None = None,
             stock_forward: bool = False,
@@ -124,16 +130,22 @@ def install() -> None:
                 },
             )
             hot_reload(
-                scheduler, job=job,
-                attempt=attempt, output_dir=output_dir, allowed=allowed,
-                rank=rank, gather=gather,
+                scheduler,
+                job=job,
+                attempt=attempt,
+                output_dir=output_dir,
+                allowed=allowed,
+                rank=rank,
+                gather=gather,
                 stop_engine=lambda: os.kill(os.getppid(), signal.SIGQUIT),
                 stop_pid=os.getppid(),
                 forward=forward,
-                forward_sha256=forward_sha256, stock_forward=stock_forward,
+                forward_sha256=forward_sha256,
+                stock_forward=stock_forward,
                 restore=restore,
                 recapture_roles=(
-                    None if recapture_roles is None
+                    None
+                    if recapture_roles is None
                     else tuple(json.loads(recapture_roles))
                 ),
                 leader_rank=leader_rank,
@@ -144,7 +156,8 @@ def install() -> None:
             )
 
         def pause_scheduler_for_swap(
-            *, control_rank: int | None = None,
+            *,
+            control_rank: int | None = None,
             control_ranks: list[int] | None = None,
         ):
             """Stop this scheduler at its next batch boundary."""
@@ -152,10 +165,12 @@ def install() -> None:
 
             _control_rank_matches(control_rank, rank, control_ranks)
             scheduler.pause_generation(
-                PauseGenerationReqInput(mode=SCHEDULER_PAUSE_MODE))
+                PauseGenerationReqInput(mode=SCHEDULER_PAUSE_MODE)
+            )
 
         def continue_scheduler_after_swap(
-            *, control_rank: int | None = None,
+            *,
+            control_rank: int | None = None,
             control_ranks: list[int] | None = None,
         ):
             """Resume this scheduler after the swap or a safe refusal."""
@@ -163,14 +178,12 @@ def install() -> None:
 
             _control_rank_matches(control_rank, rank, control_ranks)
             scheduler.continue_generation(
-                ContinueGenerationReqInput(torch_empty_cache=False))
+                ContinueGenerationReqInput(torch_empty_cache=False)
+            )
 
         setattr(scheduler, RPC_METHOD, bound)
-        setattr(
-            scheduler, SCHEDULER_PAUSE_RPC_METHOD, pause_scheduler_for_swap)
-        setattr(
-            scheduler, SCHEDULER_CONTINUE_RPC_METHOD,
-            continue_scheduler_after_swap)
+        setattr(scheduler, SCHEDULER_PAUSE_RPC_METHOD, pause_scheduler_for_swap)
+        setattr(scheduler, SCHEDULER_CONTINUE_RPC_METHOD, continue_scheduler_after_swap)
 
         # The watchdog reads this rank's counter from the file this writes,
         # instead of asking for it over a control RPC. Asking was the r22
@@ -178,7 +191,8 @@ def install() -> None:
         # across both DP leaders, so a probe that reached one leader left
         # it in a collective its peer never joined.
         install_forward_progress_writer(
-            scheduler, output_dir=output_dir, rank=rank, pid=os.getpid())
+            scheduler, output_dir=output_dir, rank=rank, pid=os.getpid()
+        )
         # Announce last: the owner's ROUTER can only address a peer it has
         # heard from, and the methods above must exist before the first
         # addressed request can arrive.
@@ -186,8 +200,8 @@ def install() -> None:
         return None
 
     def after_tokenizer_worker_init(
-            result, tokenizer_manager, server_args, port_args,
-            *args, **kwargs):
+        result, tokenizer_manager, server_args, port_args, *args, **kwargs
+    ):
         app = compat.http_app()
         get_parallel, get_serving = compat.runtime_context()
 
@@ -224,7 +238,8 @@ def install() -> None:
                     f"class to mount the control route on "
                     f"({_TOKENIZER_WORKER_INIT_TARGET} does not resolve "
                     f"and ServerArgs.get_tokenizer_worker_class is "
-                    f"unavailable); run one tokenizer worker or unset it")
+                    f"unavailable); run one tokenizer worker or unset it"
+                )
             # The workers that serve traffic are spawned, not forked, and
             # uvicorn never calls load_plugins(), so mounting on this app
             # would mount on a process that serves nothing. Point the server
@@ -243,10 +258,8 @@ def install() -> None:
             )
         return None
 
-    HookRegistry.register(
-        _SCHEDULER_INIT_TARGET, after_scheduler_init, HookType.AFTER)
-    HookRegistry.register(
-        _HTTP_SETUP_TARGET, before_http_setup, HookType.BEFORE)
+    HookRegistry.register(_SCHEDULER_INIT_TARGET, after_scheduler_init, HookType.AFTER)
+    HookRegistry.register(_HTTP_SETUP_TARGET, before_http_setup, HookType.BEFORE)
     # Hook the class this tree actually builds, where it is knowable.
     # install() runs in every process, including schedulers that never
     # import the tokenizer worker module, so an unresolved target here

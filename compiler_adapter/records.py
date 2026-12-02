@@ -1,4 +1,5 @@
 """Rank records, notes, request gauges and group failures."""
+
 from __future__ import annotations
 
 import json
@@ -38,8 +39,7 @@ def _queue_total(value) -> int:
     """Read the metric object's total without relying on its optional labels."""
     total = getattr(value, "total", value)
     if isinstance(total, bool) or not isinstance(total, int):
-        raise RuntimeError(
-            f"request gauge is not an integer: {total!r}")
+        raise RuntimeError(f"request gauge is not an integer: {total!r}")
     return total
 
 
@@ -48,8 +48,7 @@ def _request_gauges(scheduler) -> dict:
     metrics = getattr(scheduler, "metrics_reporter", None)
     stats = getattr(metrics, "stats", None)
     if stats is None:
-        raise RuntimeError(
-            "scheduler exposes no metrics_reporter.stats request gauges")
+        raise RuntimeError("scheduler exposes no metrics_reporter.stats request gauges")
     running = _queue_total(stats.num_running_reqs)
     queued = _queue_total(stats.num_queue_reqs)
     running_batch = getattr(scheduler, "running_batch", None)
@@ -79,10 +78,12 @@ def _request_gauges(scheduler) -> dict:
 
 
 def _recapture_group_failures(
-        statuses, topology: dict, *,
-        recapture_roles: tuple[str, ...] = (),
-        forward_installed: bool | None = None,
-        forward_sha256: str | None = None,
+    statuses,
+    topology: dict,
+    *,
+    recapture_roles: tuple[str, ...] = (),
+    forward_installed: bool | None = None,
+    forward_sha256: str | None = None,
 ) -> dict[int, str]:
     """Validate every rank's post-recapture fact after one group barrier."""
     failures = {}
@@ -96,28 +97,25 @@ def _recapture_group_failures(
         if status.get("schema_version") != RECAPTURE_SCHEMA:
             reasons.append("wrong recapture status schema")
         if status.get("rank") != index:
-            reasons.append(
-                f"reported rank {status.get('rank')!r}, expected {index}")
+            reasons.append(f"reported rank {status.get('rank')!r}, expected {index}")
         if status.get("topology") != topology:
             reasons.append("topology differs from the boot contract")
         expected_roles = list(recapture_roles)
         if status.get("recapture_roles") != expected_roles:
-            reasons.append(
-                "one rank reported a different recapture role scope")
+            reasons.append("one rank reported a different recapture role scope")
         if status.get("recaptured") != expected_roles:
-            reasons.append(
-                "one rank did not recapture the declared roles")
+            reasons.append("one rank did not recapture the declared roles")
         error = status.get("error")
         if error:
             reasons.append(str(error))
         if (
-                forward_installed is not None
-                and status.get("forward_installed") is not forward_installed
+            forward_installed is not None
+            and status.get("forward_installed") is not forward_installed
         ):
             reasons.append("forward pointer state differs across ranks")
         if (
-                forward_sha256 is not None
-                and status.get("forward_sha256") != forward_sha256
+            forward_sha256 is not None
+            and status.get("forward_sha256") != forward_sha256
         ):
             reasons.append("forward digest differs across ranks")
         before = status.get("graphs_before") or {}
@@ -136,11 +134,14 @@ def _recapture_group_failures(
 
 
 def _transaction_group_failures(
-        statuses, *, stage: str, topology: dict,
-        recapture_roles: tuple[str, ...] = (),
-        leader_count: int = 1,
-        forward_installed: bool | None = None,
-        forward_sha256: str | None = None,
+    statuses,
+    *,
+    stage: str,
+    topology: dict,
+    recapture_roles: tuple[str, ...] = (),
+    leader_count: int = 1,
+    forward_installed: bool | None = None,
+    forward_sha256: str | None = None,
 ) -> dict[int, str]:
     """Validate one ordered all-rank barrier: stage, scope and forward."""
     failures = {}
@@ -154,29 +155,26 @@ def _transaction_group_failures(
         if status.get("schema_version") != TRANSACTION_SCHEMA:
             reasons.append("wrong transaction schema")
         if status.get("stage") != stage:
-            reasons.append(
-                f"reported stage {status.get('stage')!r}, expected {stage}")
+            reasons.append(f"reported stage {status.get('stage')!r}, expected {stage}")
         if status.get("rank") != index:
-            reasons.append(
-                f"reported rank {status.get('rank')!r}, expected {index}")
+            reasons.append(f"reported rank {status.get('rank')!r}, expected {index}")
         if status.get("topology") != topology:
             reasons.append("topology differs from the boot contract")
         if status.get("recapture_roles") != list(recapture_roles):
-            reasons.append(
-                "one rank reported a different recapture role scope")
+            reasons.append("one rank reported a different recapture role scope")
         if status.get("leader_count") != leader_count:
             reasons.append("one rank reported a different DP leader count")
         error = status.get("error")
         if error:
             reasons.append(str(error))
         if (
-                forward_installed is not None
-                and status.get("forward_installed") is not forward_installed
+            forward_installed is not None
+            and status.get("forward_installed") is not forward_installed
         ):
             reasons.append("forward pointer state differs across ranks")
         if (
-                forward_sha256 is not None
-                and status.get("forward_sha256") != forward_sha256
+            forward_sha256 is not None
+            and status.get("forward_sha256") != forward_sha256
         ):
             reasons.append("forward digest differs across ranks")
         if reasons:

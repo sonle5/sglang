@@ -6,6 +6,7 @@ before the engine has imported them) and a CPU test that puts stubs in
 ``sys.modules`` is served those stubs. A new SGLang commit that moves one of
 these names breaks here and nowhere else.
 """
+
 from __future__ import annotations
 
 

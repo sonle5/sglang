@@ -1,6 +1,6 @@
 """Refusals and delivery failures of the control plugin."""
-from __future__ import annotations
 
+from __future__ import annotations
 
 
 class ControlDeliveryError(TimeoutError):
