@@ -5,13 +5,11 @@
 #
 # What comes from where:
 # - From BASE (unchanged): ROCm, torch, triton, aiter, every Python
-#   dependency except sgl-deepseek-recipe (below) and the AOT kernels
-#   (python/sglang/kernels/aot, built by docker/rocm.Dockerfile into
+#   dependency (sgl-deepseek-recipe 0.2.2 included) and the AOT kernels
+#   (python/sglang/kernels/aot 0.4.12, built by docker/rocm.Dockerfile into
 #   site-packages). BASE is the published MI355X (gfx950, ROCm 10) image
-#   lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261201, built from SGLang
-#   5d521f0d2a2be2b89e813776b07d1a826e1f5014.
-# - sgl-deepseek-recipe 0.2.2, the version python/pyproject.toml pins since
-#   2cbc6d0053 (BASE has 0.2.1), installed from its pinned wheel hash.
+#   lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202, built from SGLang
+#   00112d6981e1494a7256324de789ad630c23eb04.
 # - From this commit: python/ and rust/, replacing the base's copies, and
 #   reinstalled editable without dependencies the way docker/rocm.Dockerfile
 #   installs them (pyproject_other.toml) but with no Rust extension; then
@@ -24,15 +22,12 @@
 # picked up; that needs a new BASE. Crates are fetched with cargo fetch
 # --locked, which checks each crate against the commit's Cargo.lock; the
 # builds then run with CARGO_NET_OFFLINE.
-ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:324984b577c05cd944c0c5db085aa0893d54b6f12d24b1a86c9086647930971d
+ARG BASE=docker.io/lmsysorg/sglang-rocm@sha256:9e8f3e796f74a82df24565fd7ae7a85219664a2fd06ed397fa02d96f8d6de674
 FROM ${BASE}
 ARG COMMIT
 RUN test -n "${COMMIT}" || { echo "--build-arg COMMIT=<commit> is required" >&2; exit 1; }
 LABEL org.opencontainers.image.source="https://github.com/sonle5/sglang" \
       org.opencontainers.image.revision="${COMMIT}"
-RUN echo "sgl-deepseek-recipe==0.2.2 --hash=sha256:16edde4c0776b33f06046b453c0c3321f53834a34f14da80b754f1679575959b" > /tmp/recipe.txt \
- && python3 -m pip install --no-deps --no-cache-dir --require-hashes -r /tmp/recipe.txt \
- && rm /tmp/recipe.txt
 RUN curl -fsSL -o /tmp/rust.tar.xz https://static.rust-lang.org/dist/rust-1.92.0-x86_64-unknown-linux-gnu.tar.xz \
  && echo "d2ccef59dd9f7439f2c694948069f789a044dc1addcc0803613232af8f88ee0c  /tmp/rust.tar.xz" | sha256sum -c - \
  && mkdir /tmp/rust && tar -xJf /tmp/rust.tar.xz -C /tmp/rust --strip-components=1 \

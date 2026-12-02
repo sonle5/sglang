@@ -17,8 +17,8 @@ It holds two things:
   `docker/rocm.Dockerfile` does for upstream (where aiter is pinned and
   built). It starts from the published image and replaces only `python/`,
   `rust/`, the Rust extensions and any dependency the recipe pins
-  explicitly (now `sgl-deepseek-recipe` 0.2.2); aiter, torch, triton, other
-  dependencies and the AOT kernels come from that base unchanged.
+  explicitly (none now); aiter, torch, triton, other dependencies and the
+  AOT kernels come from that base unchanged.
 
 ## Changing the recipe
 
