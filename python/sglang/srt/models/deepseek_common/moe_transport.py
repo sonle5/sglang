@@ -69,12 +69,28 @@ def _every_row_routed(forward_batch, num_rows: int):
         ) = saved
 
 
+def _dp_pad_row_mask(forward_batch, n_real, num_rows, device):
+    # Every MoE layer of a forward masks the same rows: build the mask once per
+    # forward (and once per captured graph) instead of once per layer. Keyed by
+    # the count tensor, its in-place version and the row count, so a replaced
+    # or rewritten count builds a new mask.
+    key = (id(n_real), n_real._version, num_rows)
+    cached = getattr(forward_batch, "_dp_pad_row_mask_cache", None)
+    if cached is not None and cached[0] == key and cached[1] is n_real:
+        return cached[2]
+    pad = (torch.arange(num_rows, device=device) >= n_real).view(-1, 1)
+    forward_batch._dp_pad_row_mask_cache = (key, n_real, pad)
+    return pad
+
+
 def _mask_dp_pad_rows(local_hidden_states, forward_batch) -> None:
     n_real = forward_batch.num_token_non_padded
     num_rows = local_hidden_states.shape[0]
     if n_real is None or num_rows == 0:
         return
-    pad = torch.arange(num_rows, device=local_hidden_states.device) >= n_real
+    pad = _dp_pad_row_mask(
+        forward_batch, n_real, num_rows, local_hidden_states.device
+    )
     local_hidden_states.masked_fill_(
         pad.view(-1, *([1] * (local_hidden_states.dim() - 1))), 0
     )
