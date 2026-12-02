@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import compat
 
@@ -30,14 +30,34 @@ OUTPUT_DIR_ENV = "NEXUSPROF_SGLANG_STEP_DIR"
 MAX_PENDING_STEPS = 1024
 _STEP_TARGET = "sglang.srt.managers.scheduler.Scheduler.run_batch"
 _RESULT_TARGET = "sglang.srt.managers.scheduler.Scheduler.process_batch_result"
-_RANK_FIELDS = ("rank", "tp_rank", "pp_rank", "dp_rank", "gpu_id",
-                "dp_world_size", "tp_world_size", "pp_world_size",
-                "attn_dp_rank", "attn_dp_size")
-_TOKEN_FIELDS = ("worker_role", "forward_iter", "batch_size",
-                 "fresh_prefill_tokens", "cached_prefill_tokens",
-                 "decode_rows", "speculative_decoding")
-_RESULT_FIELDS = ("accepted_tokens", "correct_drafts",
-                  "correct_drafts_per_req", "draft_ms", "verify_ms")
+_RANK_FIELDS = (
+    "rank",
+    "tp_rank",
+    "pp_rank",
+    "dp_rank",
+    "gpu_id",
+    "dp_world_size",
+    "tp_world_size",
+    "pp_world_size",
+    "attn_dp_rank",
+    "attn_dp_size",
+)
+_TOKEN_FIELDS = (
+    "worker_role",
+    "forward_iter",
+    "batch_size",
+    "fresh_prefill_tokens",
+    "cached_prefill_tokens",
+    "decode_rows",
+    "speculative_decoding",
+)
+_RESULT_FIELDS = (
+    "accepted_tokens",
+    "correct_drafts",
+    "correct_drafts_per_req",
+    "draft_ms",
+    "verify_ms",
+)
 _installed = False
 
 
@@ -59,12 +79,16 @@ def _rank_fields() -> dict:
 
         parallel = get_parallel()
         for name, attribute in (
-                ("rank", "launch_world_rank"), ("tp_rank", "tp_rank"),
-                ("pp_rank", "pp_rank"), ("dp_rank", "dp_rank"),
-                ("dp_world_size", "dp_size"), ("tp_world_size", "tp_size"),
-                ("pp_world_size", "pp_size"),
-                ("attn_dp_rank", "attn_dp_rank"),
-                ("attn_dp_size", "attn_dp_size")):
+            ("rank", "launch_world_rank"),
+            ("tp_rank", "tp_rank"),
+            ("pp_rank", "pp_rank"),
+            ("dp_rank", "dp_rank"),
+            ("dp_world_size", "dp_size"),
+            ("tp_world_size", "tp_size"),
+            ("pp_world_size", "pp_size"),
+            ("attn_dp_rank", "attn_dp_rank"),
+            ("attn_dp_size", "attn_dp_size"),
+        ):
             fields[name] = getattr(parallel, attribute, None)
         fields["gpu_id"] = get_device().gpu_id
     except Exception:  # placement is evidence, never a scheduler failure
@@ -109,31 +133,41 @@ def _token_fields(batch, scheduler) -> tuple[dict, str | None]:
         role = str(getattr(role, "value", role)).lower()
     except Exception:  # an undisaggregated tree has no role
         role = None
-    return {"worker_role": role,
-            "forward_iter": _count(getattr(batch, "forward_iter", None)),
-            "batch_size": batch_size, "fresh_prefill_tokens": fresh,
-            "cached_prefill_tokens": cached, "decode_rows": decode,
-            "speculative_decoding": speculative}, "; ".join(errors) or None
+    return {
+        "worker_role": role,
+        "forward_iter": _count(getattr(batch, "forward_iter", None)),
+        "batch_size": batch_size,
+        "fresh_prefill_tokens": fresh,
+        "cached_prefill_tokens": cached,
+        "decode_rows": decode,
+        "speculative_decoding": speculative,
+    }, "; ".join(errors) or None
 
 
 def _result_fields(result, decode_rows, speculative) -> tuple[dict, str | None]:
     """Accepted tokens of one processed batch: decode rows plus correct
     drafts under speculative decoding, the decode rows otherwise."""
     if speculative is not True:
-        return {"accepted_tokens": decode_rows, "correct_drafts": 0,
-                "correct_drafts_per_req": None, "draft_ms": None,
-                "verify_ms": None}, None
+        return {
+            "accepted_tokens": decode_rows,
+            "correct_drafts": 0,
+            "correct_drafts_per_req": None,
+            "draft_ms": None,
+            "verify_ms": None,
+        }, None
     try:
         drafts = 0 if decode_rows == 0 else _count(result.num_correct_drafts)
         per_request = getattr(result, "num_correct_drafts_per_req_cpu", None)
         per_request = None if per_request is None else list(per_request)
         if drafts is None or decode_rows is None:
             raise ValueError("num_correct_drafts is not a count")
-        return {"accepted_tokens": decode_rows + drafts,
-                "correct_drafts": drafts,
-                "correct_drafts_per_req": per_request,
-                "draft_ms": getattr(result, "draft_ms", None),
-                "verify_ms": getattr(result, "verify_ms", None)}, None
+        return {
+            "accepted_tokens": decode_rows + drafts,
+            "correct_drafts": drafts,
+            "correct_drafts_per_req": per_request,
+            "draft_ms": getattr(result, "draft_ms", None),
+            "verify_ms": getattr(result, "verify_ms", None),
+        }, None
     except Exception as error:
         return dict.fromkeys(_RESULT_FIELDS), _error_text(error)
 
@@ -167,11 +201,17 @@ class _Collector:
             stream.write(line)
 
     def _row(self, event: str, pid, nonce, sequence, **fields) -> dict:
-        return {"schema_version": SCHEMA_VERSION, "event": event,
-                "pid": pid, "process_nonce": nonce, "sequence": sequence,
-                "native_thread_id": threading.get_native_id(),
-                "epoch_ns": time.time_ns(),
-                "monotonic_ns": time.monotonic_ns(), **fields}
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "event": event,
+            "pid": pid,
+            "process_nonce": nonce,
+            "sequence": sequence,
+            "native_thread_id": threading.get_native_id(),
+            "epoch_ns": time.time_ns(),
+            "monotonic_ns": time.monotonic_ns(),
+            **fields,
+        }
 
     def around_run_batch(self, original, *args, **kwargs):
         """Bracket one ``run_batch`` call; its result or error is kept."""
@@ -188,12 +228,26 @@ class _Collector:
         tokens, token_error = _token_fields(batch, scheduler)
         pid, nonce, sequence = self._next()
         marker = f"nexusprof:sglang-step:r{ranks.get('rank')}-p{pid}-{nonce}:{sequence}"
-        common = {**ranks, **tokens, "marker": marker, "rids": rids,
-                  "mode": mode, "metadata_error": metadata_error,
-                  "pending_step_evictions": self._evictions}
+        common = {
+            **ranks,
+            **tokens,
+            "marker": marker,
+            "rids": rids,
+            "mode": mode,
+            "metadata_error": metadata_error,
+            "pending_step_evictions": self._evictions,
+        }
         try:
-            self._append(self._row("step_start", pid, nonce, sequence,
-                                   **common, token_evidence_error=token_error))
+            self._append(
+                self._row(
+                    "step_start",
+                    pid,
+                    nonce,
+                    sequence,
+                    **common,
+                    token_evidence_error=token_error,
+                )
+            )
         except Exception:  # evidence is subordinate to the scheduler
             pass
         status, failure, result = "ok", None, None
@@ -204,15 +258,28 @@ class _Collector:
             raise
         finally:
             speculative = tokens["speculative_decoding"]
-            fields, error = (dict.fromkeys(_RESULT_FIELDS),
-                             "accepted-token evidence pending "
-                             "process_batch_result") if speculative else \
-                _result_fields(result, tokens["decode_rows"], speculative)
+            fields, error = (
+                (
+                    dict.fromkeys(_RESULT_FIELDS),
+                    "accepted-token evidence pending process_batch_result",
+                )
+                if speculative
+                else _result_fields(result, tokens["decode_rows"], speculative)
+            )
             try:
-                self._append(self._row(
-                    "step_end", pid, nonce, sequence, **common, **fields,
-                    status=status, error=failure,
-                    token_evidence_error=token_error or error))
+                self._append(
+                    self._row(
+                        "step_end",
+                        pid,
+                        nonce,
+                        sequence,
+                        **common,
+                        **fields,
+                        status=status,
+                        error=failure,
+                        token_evidence_error=token_error or error,
+                    )
+                )
             except Exception:  # never replace the batch's own outcome
                 pass
             # run_batch assigns forward_iter, so it is read after the call.
@@ -223,9 +290,11 @@ class _Collector:
                         self._pending.pop(next(iter(self._pending)))
                         self._evictions += 1
                     self._pending[forward_iter] = {
-                        "ranks": ranks, "marker": marker,
+                        "ranks": ranks,
+                        "marker": marker,
                         "sequence": sequence,
-                        "decode_rows": tokens["decode_rows"]}
+                        "decode_rows": tokens["decode_rows"],
+                    }
         return result
 
     def record_step_result(self, batch, result) -> None:
@@ -234,16 +303,26 @@ class _Collector:
         try:
             with self._lock:
                 pending = self._pending.pop(
-                    _count(getattr(batch, "forward_iter", None)), None)
+                    _count(getattr(batch, "forward_iter", None)), None
+                )
             if pending is None:
                 return
             fields, error = _result_fields(result, pending["decode_rows"], True)
             pid, nonce, sequence = self._next()
-            self._append(self._row(
-                "step_result", pid, nonce, sequence, **pending["ranks"],
-                marker=pending["marker"], step_sequence=pending["sequence"],
-                forward_iter=batch.forward_iter, **fields,
-                token_evidence_error=error))
+            self._append(
+                self._row(
+                    "step_result",
+                    pid,
+                    nonce,
+                    sequence,
+                    **pending["ranks"],
+                    marker=pending["marker"],
+                    step_sequence=pending["sequence"],
+                    forward_iter=batch.forward_iter,
+                    **fields,
+                    token_evidence_error=error,
+                )
+            )
         except Exception:  # evidence is subordinate to the scheduler
             return
 
@@ -260,21 +339,26 @@ def install() -> None:
     HookRegistry.register(
         _STEP_TARGET,
         lambda original, *a, **k: collector.around_run_batch(original, *a, **k),
-        HookType.AROUND)
+        HookType.AROUND,
+    )
     # The registry passes the wrapped call's return (None) first.
     HookRegistry.register(
         _RESULT_TARGET,
         lambda _returned, *a, **k: collector.record_step_result(
             a[1] if len(a) > 1 else k.get("batch"),
-            a[2] if len(a) > 2 else k.get("result")),
-        HookType.AFTER)
+            a[2] if len(a) > 2 else k.get("result"),
+        ),
+        HookType.AFTER,
+    )
     _installed = True
 
 
 def sidecar_sizes(output_dir) -> dict[str, int]:
     """Each sidecar's byte size now: the offsets a later read starts at."""
-    return {path.name: path.stat().st_size
-            for path in Path(output_dir).glob("sglang-*.jsonl")}
+    return {
+        path.name: path.stat().st_size
+        for path in Path(output_dir).glob("sglang-*.jsonl")
+    }
 
 
 def _rows(output_dir, offsets) -> list[dict]:
@@ -289,8 +373,7 @@ def _rows(output_dir, offsets) -> list[dict]:
                 if not line.endswith(b"\n"):
                     break  # the engine is still appending this row
                 row = json.loads(line)
-                if row.get("event") in {"step_start", "step_end",
-                                        "step_result"}:
+                if row.get("event") in {"step_start", "step_end", "step_result"}:
                     rows.append(row)
     return rows
 
@@ -308,10 +391,14 @@ def read_membership(output_dir, *, offsets=None, window=None) -> dict:
     starts, ends, results = {}, {}, {}
     duplicated = set()
     for row in _rows(output_dir, offsets):
-        key = (row["pid"], row["process_nonce"], row.get(
-            "step_sequence", row["sequence"]))
-        table = {"step_start": starts, "step_end": ends,
-                 "step_result": results}[row["event"]]
+        key = (
+            row["pid"],
+            row["process_nonce"],
+            row.get("step_sequence", row["sequence"]),
+        )
+        table = {"step_start": starts, "step_end": ends, "step_result": results}[
+            row["event"]
+        ]
         if key in table:
             duplicated.add(key)
         table[key] = row
@@ -321,36 +408,43 @@ def read_membership(output_dir, *, offsets=None, window=None) -> dict:
         end = ends.get(key)
         result = results.get(key)
         identity = key[:2]
-        evictions[identity] = max(evictions.get(identity, 0),
-                                  start.get("pending_step_evictions", 0))
+        evictions[identity] = max(
+            evictions.get(identity, 0), start.get("pending_step_evictions", 0)
+        )
         if window is not None and (
-                end is None or start["epoch_ns"] < window[0]
-                or end["epoch_ns"] > window[1]):
+            end is None or start["epoch_ns"] < window[0] or end["epoch_ns"] > window[1]
+        ):
             continue
-        valid = (end is not None and key not in duplicated
-                 and not start.get("metadata_error")
-                 and end["marker"] == start["marker"]
-                 and end["mode"] == start["mode"])
+        valid = (
+            end is not None
+            and key not in duplicated
+            and not start.get("metadata_error")
+            and end["marker"] == start["marker"]
+            and end["mode"] == start["mode"]
+        )
         source = result if result is not None else end or {}
-        steps.append({
-            "schema_version": start["schema_version"],
-            "pid": start["pid"], "process_nonce": start["process_nonce"],
-            "sequence": start["sequence"], "marker": start["marker"],
-            "mode": start["mode"],
-            **{name: start.get(name) for name in (*_RANK_FIELDS,
-                                                   *_TOKEN_FIELDS)},
-            **{name: source.get(name) for name in _RESULT_FIELDS},
-            "token_evidence_error": source.get("token_evidence_error"),
-            "valid": valid,
-            "status": end["status"] if end else "incomplete",
-            "start_epoch_ns": start["epoch_ns"],
-            "start_monotonic_ns": start["monotonic_ns"],
-            "end_epoch_ns": end["epoch_ns"] if end else None,
-            "elapsed_epoch_ns": (end["epoch_ns"] - start["epoch_ns"]
-                                 if end else None),
-        })
+        steps.append(
+            {
+                "schema_version": start["schema_version"],
+                "pid": start["pid"],
+                "process_nonce": start["process_nonce"],
+                "sequence": start["sequence"],
+                "marker": start["marker"],
+                "mode": start["mode"],
+                **{name: start.get(name) for name in (*_RANK_FIELDS, *_TOKEN_FIELDS)},
+                **{name: source.get(name) for name in _RESULT_FIELDS},
+                "token_evidence_error": source.get("token_evidence_error"),
+                "valid": valid,
+                "status": end["status"] if end else "incomplete",
+                "start_epoch_ns": start["epoch_ns"],
+                "start_monotonic_ns": start["monotonic_ns"],
+                "end_epoch_ns": end["epoch_ns"] if end else None,
+                "elapsed_epoch_ns": (
+                    end["epoch_ns"] - start["epoch_ns"] if end else None
+                ),
+            }
+        )
         if result is not None and _count(result.get("forward_iter")) is not None:
             # run_batch assigns the iteration only after the start row.
             steps[-1]["forward_iter"] = result["forward_iter"]
-    return {"steps": steps,
-            "pending_step_evictions": sum(evictions.values())}
+    return {"steps": steps, "pending_step_evictions": sum(evictions.values())}

@@ -9,6 +9,7 @@ a candidate's file runs, and :func:`drift` names what the restore left
 moved. Taken from sgl-project/sglang#53817 (``ProcessStateGuard`` and its
 parameter-layout check).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -30,25 +31,45 @@ def _read(flags: dict, name: str, getter) -> None:
 def _flags(torch) -> dict:
     flags = {}
     _read(flags, "default_dtype", lambda: str(torch.get_default_dtype()))
-    _read(flags, "float32_matmul_precision",
-          lambda: torch.get_float32_matmul_precision())
-    _read(flags, "cuda.matmul.allow_tf32",
-          lambda: bool(torch.backends.cuda.matmul.allow_tf32))
-    _read(flags, "cuda.matmul.allow_fp16_reduced_precision_reduction",
-          lambda: bool(torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction))
-    _read(flags, "cuda.matmul.allow_bf16_reduced_precision_reduction",
-          lambda: bool(torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction))
+    _read(
+        flags, "float32_matmul_precision", lambda: torch.get_float32_matmul_precision()
+    )
+    _read(
+        flags,
+        "cuda.matmul.allow_tf32",
+        lambda: bool(torch.backends.cuda.matmul.allow_tf32),
+    )
+    _read(
+        flags,
+        "cuda.matmul.allow_fp16_reduced_precision_reduction",
+        lambda: bool(torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction),
+    )
+    _read(
+        flags,
+        "cuda.matmul.allow_bf16_reduced_precision_reduction",
+        lambda: bool(torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction),
+    )
     _read(flags, "cudnn.allow_tf32", lambda: bool(torch.backends.cudnn.allow_tf32))
-    _read(flags, "cudnn.deterministic", lambda: bool(torch.backends.cudnn.deterministic))
+    _read(
+        flags, "cudnn.deterministic", lambda: bool(torch.backends.cudnn.deterministic)
+    )
     _read(flags, "cudnn.benchmark", lambda: bool(torch.backends.cudnn.benchmark))
-    _read(flags, "deterministic_algorithms",
-          lambda: bool(torch.are_deterministic_algorithms_enabled()))
+    _read(
+        flags,
+        "deterministic_algorithms",
+        lambda: bool(torch.are_deterministic_algorithms_enabled()),
+    )
     _read(flags, "grad_enabled", lambda: bool(torch.is_grad_enabled()))
-    _read(flags, "inference_mode",
-          lambda: bool(torch.is_inference_mode_enabled()))
-    _read(flags, "current_stream", lambda: (
-        int(torch.cuda.current_stream().cuda_stream)
-        if torch.cuda.is_available() else None))
+    _read(flags, "inference_mode", lambda: bool(torch.is_inference_mode_enabled()))
+    _read(
+        flags,
+        "current_stream",
+        lambda: (
+            int(torch.cuda.current_stream().cuda_stream)
+            if torch.cuda.is_available()
+            else None
+        ),
+    )
     return flags
 
 
@@ -58,8 +79,12 @@ def _layout(model) -> dict:
     if not callable(named):
         return {}
     return {
-        name: (parameter.data_ptr(), tuple(parameter.shape),
-               tuple(parameter.stride()), str(parameter.dtype))
+        name: (
+            parameter.data_ptr(),
+            tuple(parameter.shape),
+            tuple(parameter.stride()),
+            str(parameter.dtype),
+        )
         for name, parameter in named()
     }
 
@@ -80,8 +105,8 @@ def fingerprint(model) -> dict:
 
 def _layout_drift(before: dict, after: dict) -> list[str]:
     moved = sorted(
-        name for name in set(before) | set(after)
-        if before.get(name) != after.get(name))
+        name for name in set(before) | set(after) if before.get(name) != after.get(name)
+    )
     if not moved:
         return []
     shown = ", ".join(moved[:5]) + (", ..." if len(moved) > 5 else "")
@@ -99,8 +124,7 @@ def drift(before: dict, after: dict) -> tuple[list[str], list[str]]:
     ``ACTIVE_JOB_ENV`` is left out.
     """
     fatal = [
-        f"torch {name}: {before['flags'].get(name)!r} -> "
-        f"{after['flags'].get(name)!r}"
+        f"torch {name}: {before['flags'].get(name)!r} -> {after['flags'].get(name)!r}"
         for name in sorted(set(before["flags"]) | set(after["flags"]))
         if before["flags"].get(name) != after["flags"].get(name)
     ]
@@ -109,7 +133,8 @@ def drift(before: dict, after: dict) -> tuple[list[str], list[str]]:
     kept.extend(
         f"os.environ.{name}"
         for name in sorted(set(before["env"]) | set(after["env"]))
-        if before["env"].get(name) != after["env"].get(name))
+        if before["env"].get(name) != after["env"].get(name)
+    )
     return fatal, kept
 
 

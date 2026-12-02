@@ -1,4 +1,5 @@
 """Several tokenizer workers: the owner election and the relay to it."""
+
 from __future__ import annotations
 
 import asyncio
@@ -6,15 +7,17 @@ import hashlib
 import importlib
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 from . import compat
 from .channel import _RpcWorker, read_forward_progress
 from .constants import (
+    _DEFAULT_HTTP_APP_PATH,
+    _TOKENIZER_WORKER_INIT_TARGET,
     HTTP_APP_PATH,
     HTTP_APP_PATH_ENV,
     OWNER_SCHEMA,
@@ -24,8 +27,6 @@ from .constants import (
     RELAY_SEND_TIMEOUT_S,
     REPLY_TIMEOUT_S,
     ROUTE,
-    _DEFAULT_HTTP_APP_PATH,
-    _TOKENIZER_WORKER_INIT_TARGET,
 )
 from .errors import ControlDeliveryError, Refused
 from .records import _write_record
@@ -64,7 +65,8 @@ def route_multi_tokenizer_workers_through_the_plugin_loader() -> str:
             f"{HTTP_APP_PATH_ENV}={current} is not the engine's default, so "
             f"the hot-reload route cannot be mounted in the spawned HTTP "
             f"workers; serve {HTTP_APP_PATH} (which loads the plugins first) "
-            f"or run one tokenizer worker")
+            f"or run one tokenizer worker"
+        )
     os.environ[HTTP_APP_PATH_ENV] = HTTP_APP_PATH
     return HTTP_APP_PATH
 
@@ -97,10 +99,10 @@ def resolve_tokenizer_worker_target() -> str | None:
         except BaseException:
             resolved = None
         if isinstance(resolved, type):
-            return (
-                f"{resolved.__module__}.{resolved.__qualname__}.__init__")
-    module_name, _, attribute = _TOKENIZER_WORKER_INIT_TARGET.rpartition(
-        ".__init__")[0].rpartition(".")
+            return f"{resolved.__module__}.{resolved.__qualname__}.__init__"
+    module_name, _, attribute = _TOKENIZER_WORKER_INIT_TARGET.rpartition(".__init__")[
+        0
+    ].rpartition(".")
     module = sys.modules.get(module_name)
     if module is None:
         try:
@@ -133,12 +135,15 @@ def _elect_owner(output_dir: Path, endpoint: str) -> int | None:
         os.close(descriptor)
         return None
     # Leaked on purpose: closing the descriptor releases the election.
-    _write_record(output_dir / "control" / "owner.json", {
-        "schema_version": OWNER_SCHEMA,
-        "pid": os.getpid(),
-        "relay_endpoint": endpoint,
-        "rpc_endpoint": None,
-    })
+    _write_record(
+        output_dir / "control" / "owner.json",
+        {
+            "schema_version": OWNER_SCHEMA,
+            "pid": os.getpid(),
+            "relay_endpoint": endpoint,
+            "rpc_endpoint": None,
+        },
+    )
     return descriptor
 
 
@@ -223,12 +228,15 @@ def _no_reply_error(output_dir: Path, ranks, waited_s: float) -> str:
         return (
             f"{waited} (of a {REPLY_TIMEOUT_S:.0f} s bound): scheduler "
             f"ranks {gone} are gone, so no reply can arrive; cold-boot "
-            "this engine")
+            "this engine"
+        )
     return f"{waited} (of a {REPLY_TIMEOUT_S:.0f} s bound)"
 
 
 async def _sample_request_gauges(
-        *, output_dir: Path, ranks: int,
+    *,
+    output_dir: Path,
+    ranks: int,
 ) -> tuple[dict, list[str]]:
     """The gauges, read from the records the step loops write.
 
@@ -245,32 +253,33 @@ async def _sample_request_gauges(
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError) as error:
-            problems.append(
-                f"gauge rank {rank} left no readable record: {error}")
+            problems.append(f"gauge rank {rank} left no readable record: {error}")
             continue
-        if (
-            record.get("rank") != rank
-            or not isinstance(record.get("drained"), bool)
-        ):
+        if record.get("rank") != rank or not isinstance(record.get("drained"), bool):
             detail = record.get("gauges_error")
             problems.append(
                 f"gauge rank {rank} left no usable gauges"
-                + (f": {detail}" if detail else ""))
+                + (f": {detail}" if detail else "")
+            )
             continue
         records[rank] = record
     if len(records) != ranks:
-        problems.append(
-            f"expected {ranks} gauge records, found {len(records)}")
+        problems.append(f"expected {ranks} gauge records, found {len(records)}")
     return {
         "records": [records[rank] for rank in sorted(records)],
     }, problems
 
 
 async def _gate_on_forward_progress(
-        worker: _RpcWorker, outstanding: list[str], *, output_dir: Path,
-        ranks: int, control_fanout: int, baseline: dict,
-        acknowledged_after_ns: int | None = None,
-        timeout_seconds: float = PROGRESS_GATE_TIMEOUT_S,
+    worker: _RpcWorker,
+    outstanding: list[str],
+    *,
+    output_dir: Path,
+    ranks: int,
+    control_fanout: int,
+    baseline: dict,
+    acknowledged_after_ns: int | None = None,
+    timeout_seconds: float = PROGRESS_GATE_TIMEOUT_S,
 ) -> dict:
     """Prove every rank still steps after a collective control RPC.
 
@@ -309,10 +318,7 @@ async def _gate_on_forward_progress(
             advanced = (
                 isinstance(forward_ct, int)
                 and not isinstance(forward_ct, bool)
-                and (
-                    before is None
-                    or forward_ct != before[1]
-                )
+                and (before is None or forward_ct != before[1])
             )
             fresh_idle = (
                 acknowledged_after_ns is not None
@@ -324,8 +330,7 @@ async def _gate_on_forward_progress(
             if not advanced and not fresh_idle:
                 stalled.append(rank)
                 continue
-            evidence[str(rank)] = (
-                "forward_progress" if advanced else "fresh_idle")
+            evidence[str(rank)] = "forward_progress" if advanced else "fresh_idle"
         if not stalled:
             return {
                 "seconds": time.monotonic() - started,
@@ -340,12 +345,16 @@ async def _gate_on_forward_progress(
                 f"RPC ({'; '.join(problems) or 'no reply'}); a rank that "
                 "missed the request is inside handle_rpc_request's barrier "
                 "and will not leave it, so the engine is untrusted and "
-                "must be cold booted")
+                "must be cold booted"
+            )
         await asyncio.sleep(0.5)
 
 
 async def _wait_for_scheduler_drain(
-        *, output_dir: Path, ranks: int, timeout_seconds: float,
+    *,
+    output_dir: Path,
+    ranks: int,
+    timeout_seconds: float,
 ) -> dict:
     import asyncio
 
@@ -356,19 +365,17 @@ async def _wait_for_scheduler_drain(
             ranks=ranks,
         )
         undrained = [
-            record for record in last["records"]
-            if record.get("drained") is not True
+            record for record in last["records"] if record.get("drained") is not True
         ]
         if not problems and not undrained:
             return last
         if time.monotonic() >= deadline:
             detail = problems or [
-                f"rank {record['rank']} gauges are not drained"
-                for record in undrained
+                f"rank {record['rank']} gauges are not drained" for record in undrained
             ]
             raise TimeoutError(
-                "scheduler request drain did not reach zero: "
-                + "; ".join(detail))
+                "scheduler request drain did not reach zero: " + "; ".join(detail)
+            )
         await asyncio.sleep(0.25)
 
 
@@ -382,13 +389,13 @@ async def _acquire_file_lock(path: Path, timeout_seconds: float):
     try:
         while True:
             try:
-                fcntl.flock(
-                    descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return descriptor
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(
-                        "another hot-reload attempt holds the engine lock")
+                        "another hot-reload attempt holds the engine lock"
+                    )
                 await asyncio.sleep(0.1)
     except BaseException:
         os.close(descriptor)
@@ -411,8 +418,10 @@ def _relay_endpoint(output_dir: Path) -> str:
     # directory would make the bind fail. Fall back to a short name both
     # the owner and the relays derive the same way.
     if len(str(path)) > 100:
-        path = (Path(tempfile.gettempdir())
-                / f"npc-relay-{_instance_scope(output_dir)}.sock")
+        path = (
+            Path(tempfile.gettempdir())
+            / f"npc-relay-{_instance_scope(output_dir)}.sock"
+        )
     return f"ipc://{path}"
 
 
@@ -423,8 +432,7 @@ def _instance_scope(output_dir: Path) -> str:
     scopes and never elect a shared owner, even when the fallback puts the
     relay socket in a directory they both can write.
     """
-    return hashlib.sha256(
-        str(output_dir.resolve()).encode()).hexdigest()[:16]
+    return hashlib.sha256(str(output_dir.resolve()).encode()).hexdigest()[:16]
 
 
 def _mount_relay_route(app, output_dir: Path, endpoint: str) -> None:
@@ -441,7 +449,8 @@ def _mount_relay_route(app, output_dir: Path, endpoint: str) -> None:
 
     async def forward(body: dict) -> tuple[dict, int]:
         return await asyncio.get_running_loop().run_in_executor(
-            None, relay_to_owner, endpoint, body, output_dir)
+            None, relay_to_owner, endpoint, body, output_dir
+        )
 
     compat.require_admin(ROUTE)
 
@@ -452,7 +461,9 @@ def _mount_relay_route(app, output_dir: Path, endpoint: str) -> None:
 
 
 def relay_to_owner(
-        endpoint: str, body: dict, output_dir: Path,
+    endpoint: str,
+    body: dict,
+    output_dir: Path,
 ) -> tuple[dict, int]:
     """Hand one control request to the owner and return its own answer.
 
@@ -527,7 +538,7 @@ class _OwnerExited(RuntimeError):
 def _no_owner(endpoint: str) -> dict:
     return {
         "error": "engine_control_owner_unreachable: nobody holds the "
-                 f"engine-control election for {endpoint}",
+        f"engine-control election for {endpoint}",
         "relayed_by": os.getpid(),
     }
 
@@ -547,11 +558,13 @@ def _await_owner(socket, endpoint: str, output_dir: Path) -> dict:
             raise _OwnerExited(
                 f"the owner held the election for {endpoint} when the "
                 f"request was sent and exited after "
-                f"{time.monotonic() - started:.0f} s without answering")
+                f"{time.monotonic() - started:.0f} s without answering"
+            )
         if time.monotonic() >= deadline:
             raise _OwnerSilent(
                 "the owner still holds the election but did not answer "
-                f"within {relay_receive_timeout_s():.0f} s")
+                f"within {relay_receive_timeout_s():.0f} s"
+            )
 
 
 def _serve_relayed_requests(serve, output_dir: Path, endpoint: str, loop):
@@ -575,8 +588,7 @@ def _serve_relayed_requests(serve, output_dir: Path, endpoint: str, loop):
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
     socket.setsockopt(zmq.SNDTIMEO, int(RELAY_SEND_TIMEOUT_S * 1000))
-    Path(endpoint.removeprefix("ipc://")).parent.mkdir(
-        parents=True, exist_ok=True)
+    Path(endpoint.removeprefix("ipc://")).parent.mkdir(parents=True, exist_ok=True)
     # Bind on the calling thread: a listener that cannot bind must fail the
     # mount, not die quietly inside a daemon thread and leave every relayed
     # request answering "owner unreachable".
@@ -599,7 +611,8 @@ def _serve_relayed_requests(serve, output_dir: Path, endpoint: str, loop):
                     return
                 try:
                     answer, status = asyncio.run_coroutine_threadsafe(
-                        serve(body), loop,
+                        serve(body),
+                        loop,
                     ).result()
                 except BaseException as error:  # pragma: no cover
                     answer, status = {"error": repr(error)}, 500
@@ -614,7 +627,8 @@ def _serve_relayed_requests(serve, output_dir: Path, endpoint: str, loop):
             context.term()
 
     thread = threading.Thread(
-        target=run, name="nexusprof-engine-control-relay", daemon=True)
+        target=run, name="nexusprof-engine-control-relay", daemon=True
+    )
     thread.start()
 
     def shutdown() -> None:

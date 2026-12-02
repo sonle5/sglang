@@ -29,7 +29,6 @@ import pytest
 
 from compiler_adapter import constants, errors, relay
 
-
 DEFAULT = "sglang.srt.entrypoints.http_server:app"
 LOADER = "compiler_adapter.http_app:app"
 
@@ -46,10 +45,7 @@ def test_the_engines_default_app_path_is_redirected(monkeypatch):
 def test_an_unset_app_path_is_redirected(monkeypatch):
     monkeypatch.delenv(constants.HTTP_APP_PATH_ENV, raising=False)
 
-    assert (
-        relay.route_multi_tokenizer_workers_through_the_plugin_loader()
-        == LOADER
-    )
+    assert relay.route_multi_tokenizer_workers_through_the_plugin_loader() == LOADER
 
 
 def test_redirecting_twice_is_stable(monkeypatch):
@@ -88,9 +84,12 @@ def test_the_loader_module_loads_plugins_before_importing_the_app():
     for node in ast.walk(tree):
         # The engine imports go through compat: compat.load_plugins()() and
         # compat.http_app(), which imports http_server's app.
-        if isinstance(node, ast.Call) and isinstance(
-                node.func, ast.Attribute) and isinstance(
-                node.func.value, ast.Name) and node.func.value.id == "compat":
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "compat"
+        ):
             if node.func.attr == "http_app":
                 seen["import_app"] = node.lineno
             if node.func.attr == "load_plugins":
@@ -103,5 +102,4 @@ def test_the_loader_module_loads_plugins_before_importing_the_app():
 def test_the_worker_hook_is_registered_so_the_route_mounts_in_the_worker():
     # The redirect only decides what the workers serve. Without a hook that
     # fires inside the worker, the app it imports still has no route.
-    assert constants._TOKENIZER_WORKER_INIT_TARGET.endswith(
-        "TokenizerManager.__init__")
+    assert constants._TOKENIZER_WORKER_INIT_TARGET.endswith("TokenizerManager.__init__")

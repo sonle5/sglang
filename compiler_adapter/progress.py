@@ -1,19 +1,20 @@
 """Forward progress, the prepare handshake and the quiesce check."""
+
 from __future__ import annotations
 
 import functools
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 from .constants import (
+    _PREPARE_CACHE_ATTR,
+    _PREPARE_REQUEST_NAME,
+    _PROGRESS_WRITER_FLAG,
     PREPARE_POLL_S,
     PREPARE_TIMEOUT_S,
     PREPARE_TTL_S,
     QUIESCE_SETTLE_S,
-    _PREPARE_CACHE_ATTR,
-    _PREPARE_REQUEST_NAME,
-    _PROGRESS_WRITER_FLAG,
 )
 from .errors import ControlRefusal
 from .records import _request_gauges, _write_record
@@ -47,14 +48,14 @@ def install_forward_progress_writer(
 
     def write_progress():
         try:
-            _write_step_progress(
-                scheduler, output_dir=output_dir, rank=rank, pid=pid)
+            _write_step_progress(scheduler, output_dir=output_dir, rank=rank, pid=pid)
         except Exception:
             # Never let evidence-keeping break the serving path.
             pass
 
     original = getattr(scheduler, "run_batch", None)
     if original is not None:
+
         @functools.wraps(original)
         def run_batch(*args, **kwargs):
             try:
@@ -78,6 +79,7 @@ def install_forward_progress_writer(
     # observable.
     idle_hook = getattr(scheduler, "on_idle", None)
     if idle_hook is not None:
+
         @functools.wraps(idle_hook)
         def on_idle(*args, **kwargs):
             try:
@@ -93,9 +95,9 @@ def install_forward_progress_writer(
     # keeps the file channel live. The route only selects abort today, but
     # this closes the silent no-writer hole if a future tree needs a pause
     # mode that dispatches into that branch.
-    paused_hook = getattr(
-        scheduler, "_record_scheduler_state_for_paused_engine", None)
+    paused_hook = getattr(scheduler, "_record_scheduler_state_for_paused_engine", None)
     if paused_hook is not None:
+
         @functools.wraps(paused_hook)
         def record_paused(*args, **kwargs):
             try:
@@ -136,8 +138,7 @@ def _write_step_progress(scheduler, *, output_dir, rank: int, pid: int):
     prepare = _pending_prepare(scheduler, output_dir)
     if prepare is not None:
         record["prepared"] = prepare
-    _write_record(
-        Path(output_dir) / "progress" / f"rank-{rank}.json", record)
+    _write_record(Path(output_dir) / "progress" / f"rank-{rank}.json", record)
 
 
 def request_prepare(output_dir, op: str) -> None:
@@ -149,10 +150,13 @@ def request_prepare(output_dir, op: str) -> None:
     ``barrier``. That is the whole point: a prepare sent over the control
     RPC would be the very collective it is supposed to make safe.
     """
-    _write_record(Path(output_dir) / _PREPARE_REQUEST_NAME, {
-        "schema_version": "nexusprof.prepare_request.v1",
-        "op": str(op),
-    })
+    _write_record(
+        Path(output_dir) / _PREPARE_REQUEST_NAME,
+        {
+            "schema_version": "nexusprof.prepare_request.v1",
+            "op": str(op),
+        },
+    )
 
 
 def _pending_prepare(scheduler, output_dir) -> dict | None:
@@ -179,7 +183,9 @@ def _pending_prepare(scheduler, output_dir) -> dict | None:
     return {"op": str(op), "monotonic_ns": time.monotonic_ns()}
 
 
-def read_prepared(output_dir, ranks, op: str, *, ttl_seconds: float = PREPARE_TTL_S) -> dict:
+def read_prepared(
+    output_dir, ranks, op: str, *, ttl_seconds: float = PREPARE_TTL_S
+) -> dict:
     """Every rank's live prepare ack for ``op``, read from the files."""
     now = time.monotonic_ns()
     acked: dict[int, dict] = {}
@@ -220,8 +226,7 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
             record = json.loads(path.read_text())
         except (OSError, ValueError) as error:
             raise TimeoutError(
-                f"forward-progress rank {rank} left no readable record: "
-                f"{path}: {error}"
+                f"forward-progress rank {rank} left no readable record: {path}: {error}"
             ) from error
         if (
             record.get("rank") != rank
@@ -234,8 +239,7 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
         counts[rank] = record["forward_ct"]
         idle[rank] = record["idle"]
     if missing:
-        raise TimeoutError(
-            f"forward-progress ranks {missing} left malformed records")
+        raise TimeoutError(f"forward-progress ranks {missing} left malformed records")
     return counts, idle
 
 
@@ -265,19 +269,22 @@ def verify_quiesced(
             f"rank {stepping[0]} is still stepping (ranks {stepping} are "
             "not idle), so a collective control RPC would reach a rank "
             "that is inside a DP collective; generation must be paused "
-            "and drained first")
+            "and drained first"
+        )
     sleep(settle_seconds)
     second, idle = _quiesce_read(output_dir, ranks)
     moved = [rank for rank in ranks if first.get(rank) != second.get(rank)]
     if moved:
         raise ControlRefusal(
             f"rank {moved[0]} advanced its forward counter while quiescing "
-            f"(ranks {moved} moved), so the engine is still stepping")
+            f"(ranks {moved} moved), so the engine is still stepping"
+        )
     stepping = [rank for rank in ranks if not idle.get(rank, False)]
     if stepping:
         raise ControlRefusal(
             f"rank {stepping[0]} is still stepping (ranks {stepping} are "
-            "not idle) on the second read")
+            "not idle) on the second read"
+        )
     return second
 
 
@@ -294,7 +301,8 @@ def _quiesce_read(output_dir, ranks) -> tuple[dict, dict]:
         return sample_forward_progress(output_dir, ranks)
     except TimeoutError as error:
         raise ControlRefusal(
-            f"cannot confirm every rank is quiesced: {error}") from error
+            f"cannot confirm every rank is quiesced: {error}"
+        ) from error
 
 
 def await_prepared(
@@ -334,7 +342,8 @@ def await_prepared(
                 f"ranks {missing} of {list(ranks)} did not acknowledge "
                 f"prepare for {op} within {timeout_seconds:.0f} s; ranks "
                 f"{sorted(acked)} did. Refusing to commit: no rank has "
-                "been sent the collective, so the engine stays usable")
+                "been sent the collective, so the engine stays usable"
+            )
         sleep(PREPARE_POLL_S)
 
 

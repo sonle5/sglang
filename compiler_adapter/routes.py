@@ -1,24 +1,25 @@
 """The hot-reload HTTP route."""
+
 from __future__ import annotations
 
 import asyncio
 import json
 import os
-from pathlib import Path
 import signal
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import compat
 from .channel import (
     _AddressedSchedulerChannel,
-    _RpcWorker,
     _await_rpc,
     _bind_addressed_scheduler_socket,
     _control_channel_wiring,
     _decode_rpc,
     _encode_rpc,
+    _RpcWorker,
     collect_ranks,
     read_forward_progress,
 )
@@ -70,8 +71,14 @@ def _process_state_left(records: list[dict]) -> dict:
 
 
 def _mount_route(
-        app, port_args, output_dir: Path, ranks: int, *,
-        leaders: int = 1, tokenizers: int = 1, control_fanout: int = 1,
+    app,
+    port_args,
+    output_dir: Path,
+    ranks: int,
+    *,
+    leaders: int = 1,
+    tokenizers: int = 1,
+    control_fanout: int = 1,
 ) -> None:
     """Serve ``ROUTE`` from the HTTP process over the engine's RPC socket.
 
@@ -101,13 +108,11 @@ def _mount_route(
     if owner_lock is None:
         _mount_relay_route(app, output_dir, relay_endpoint)
         return
-    expected_ranks, control_ranks = _control_channel_wiring(
-        ranks, control_fanout)
+    expected_ranks, control_ranks = _control_channel_wiring(ranks, control_fanout)
 
     def connect():
         context = zmq.Context(1)
-        socket = _bind_addressed_scheduler_socket(
-            context, port_args.rpc_ipc_name)
+        socket = _bind_addressed_scheduler_socket(context, port_args.rpc_ipc_name)
         channel = _AddressedSchedulerChannel(
             socket,
             # The ranks that own an RPC socket. SGLang gives one to every
@@ -119,7 +124,8 @@ def _mount_route(
             encode=_encode_rpc,
             decode=_decode_rpc,
             make_request=lambda method, parameters: RpcReqInput(
-                method=method, parameters=parameters),
+                method=method, parameters=parameters
+            ),
             # A reply cannot come from a rank that has exited, so an
             # outstanding call ends on that evidence instead of waiting
             # out the whole bound. Read from the records the ranks
@@ -131,8 +137,7 @@ def _mount_route(
             # one root the death of rank 1 -- the beta TP2 case -- is
             # what makes rank 0's reply never come. Probing roots alone
             # would miss exactly the engine this is for.
-            ranks_gone=lambda: _rank_processes_gone(
-                output_dir, range(ranks)),
+            ranks_gone=lambda: _rank_processes_gone(output_dir, range(ranks)),
         )
         return context, channel
 
@@ -184,13 +189,15 @@ def _mount_route(
             poll_seconds=max(0.1, min(1.0, timeout_seconds / 10)),
             expected_ranks=range(ranks),
         )
-        runtime.update({
-            "pid": pid,
-            "worker": worker,
-            "outstanding": [],
-            "watchdog": watchdog,
-            "lock": asyncio.Lock(),
-        })
+        runtime.update(
+            {
+                "pid": pid,
+                "worker": worker,
+                "outstanding": [],
+                "watchdog": watchdog,
+                "lock": asyncio.Lock(),
+            }
+        )
         watchdog.start()
         return runtime
 
@@ -209,7 +216,11 @@ def _mount_route(
         state = ensure_runtime()
         try:
             (
-                job, forward, forward_sha256, restore, recapture_roles,
+                job,
+                forward,
+                forward_sha256,
+                restore,
+                recapture_roles,
             ) = parse_request(body)
             stock_forward = parse_stock_forward(body)
         except ValueError as error:
@@ -244,9 +255,9 @@ def _mount_route(
                     )
                     replies = _rpc_replies(reply, control_fanout)
                     failed = [
-                        index for index, item in enumerate(replies)
-                        if item is None
-                        or not getattr(item, "success", False)
+                        index
+                        for index, item in enumerate(replies)
+                        if item is None or not getattr(item, "success", False)
                     ]
                     if len(replies) != control_fanout or failed:
                         detail = "; ".join(
@@ -257,13 +268,14 @@ def _mount_route(
                         raise ControlDeliveryError(
                             f"{method} did not reach and succeed on every "
                             f"scheduler root; failed replies: {failed}"
-                            + (f": {detail}" if detail else ""))
+                            + (f": {detail}" if detail else "")
+                        )
                     return replies
 
                 if outstanding:
                     response["error"] = (
-                        f"attempt {outstanding[0]} never replied; "
-                        "restart the server")
+                        f"attempt {outstanding[0]} never replied; restart the server"
+                    )
                     status_code = 503
                 else:
                     attempt = uuid.uuid4().hex
@@ -283,7 +295,8 @@ def _mount_route(
                     tokenizer_manager = get_global_state().tokenizer_manager
                     if tokenizers == 1:
                         pause_mode = _require_collective_swap_pause_mode(
-                            COLLECTIVE_SWAP_PAUSE_MODE)
+                            COLLECTIVE_SWAP_PAUSE_MODE
+                        )
                         tokenizers_paused = True
                         # Verified in image bc9c6e337f99: a single
                         # TokenizerManager's pause_generation dispatches to
@@ -295,7 +308,8 @@ def _mount_route(
                         # (scheduler.py ~1984/~2029), which skips run_batch
                         # and on_idle; the guard above refuses those modes.
                         await tokenizer_manager.pause_generation(
-                            PauseGenerationReqInput(mode=pause_mode))
+                            PauseGenerationReqInput(mode=pause_mode)
+                        )
                     # With several tokenizer workers the pause is a
                     # broadcast through a lazy PUSH mapping that can stall
                     # on one worker (#3043); hot reload only needs every
@@ -314,11 +328,9 @@ def _mount_route(
                     # collective issued while one rank is mid-forward
                     # is exactly what wedged r22, and the swap below
                     # is a collective on every rank.
-                    response["quiesced"] = verify_quiesced(
-                        output_dir, range(ranks))
+                    response["quiesced"] = verify_quiesced(output_dir, range(ranks))
                     if tokenizers > 1:
-                        await scheduler_lifecycle(
-                            SCHEDULER_PAUSE_RPC_METHOD, attempt)
+                        await scheduler_lifecycle(SCHEDULER_PAUSE_RPC_METHOD, attempt)
                         schedulers_paused = True
                         response["scheduler_pause"] = {
                             "method": SCHEDULER_PAUSE_RPC_METHOD,
@@ -333,12 +345,12 @@ def _mount_route(
                     # before anything is sent, leaving every rank
                     # outside the barrier and the engine usable.
                     response["prepared"] = await_prepared(
-                        output_dir, range(ranks), attempt)
+                        output_dir, range(ranks), attempt
+                    )
                     # Taken before the send, because the gate below
                     # asks whether each rank moved *past* where it was
                     # when the collective request went out.
-                    progress_baseline = read_forward_progress(
-                        output_dir, range(ranks))
+                    progress_baseline = read_forward_progress(output_dir, range(ranks))
                     progress_acknowledged_ns = None
                     swap_sent_ns = time.monotonic_ns()
                     try:
@@ -349,13 +361,11 @@ def _mount_route(
                         }
                         if forward is not None:
                             parameters["forward"] = forward
-                            parameters["forward_sha256"] = (
-                                forward_sha256)
+                            parameters["forward_sha256"] = forward_sha256
                         if stock_forward:
                             parameters["stock_forward"] = True
                         if recapture_roles is not None:
-                            parameters["recapture_roles"] = json.dumps(
-                                recapture_roles)
+                            parameters["recapture_roles"] = json.dumps(recapture_roles)
                         reply = await _await_rpc(
                             state["worker"],
                             {
@@ -384,8 +394,7 @@ def _mount_route(
                         status_code = UNTRUSTED_STATUS
                         reply = None
                     replies = _rpc_replies(reply, control_fanout)
-                    records, missing = collect_ranks(
-                        output_dir / job / attempt, ranks)
+                    records, missing = collect_ranks(output_dir / job / attempt, ranks)
                     response.update(
                         ranks=records,
                         missing_ranks=missing,
@@ -393,35 +402,32 @@ def _mount_route(
                     refused = {
                         str(rank): str(reason)
                         for record in records
-                        for rank, reason in (
-                            record.get("ranks_failed") or {}).items()
+                        for rank, reason in (record.get("ranks_failed") or {}).items()
                     }
                     if refused:
-                        response["error"] = (
-                            "rank group failed: " + "; ".join(
-                                f"rank {rank}: {reason}"
-                                for rank, reason in sorted(
-                                    refused.items())))
+                        response["error"] = "rank group failed: " + "; ".join(
+                            f"rank {rank}: {reason}"
+                            for rank, reason in sorted(refused.items())
+                        )
                         # Only a prepare-stage failure happened before
                         # the collective swap; any later failure leaves
                         # a baseline nobody can name.
                         if not missing and all(
-                                str(record.get("status", "")).startswith(
-                                    "prepare ")
-                                for record in records
-                                if record.get("ranks_failed")):
+                            str(record.get("status", "")).startswith("prepare ")
+                            for record in records
+                            if record.get("ranks_failed")
+                        ):
                             response["safe_to_resume"] = True
                             safe_to_resume = True
-                    if reply is None or any(
-                            item is None for item in replies):
+                    if reply is None or any(item is None for item in replies):
                         safe_to_resume = False
                         response["safe_to_resume"] = False
                         response["untrusted"] = True
-                        waited_s = (
-                            time.monotonic_ns() - swap_sent_ns) / 1e9
+                        waited_s = (time.monotonic_ns() - swap_sent_ns) / 1e9
                         response["waited_seconds"] = round(waited_s, 3)
                         missing_reply = _no_reply_error(
-                            output_dir, range(ranks), waited_s)
+                            output_dir, range(ranks), waited_s
+                        )
                         # An error already set here is the raise that
                         # caused the missing reply, which says more
                         # than the absence does. It is kept and this
@@ -432,13 +438,9 @@ def _mount_route(
                             response["error"] = missing_reply
                         status_code = UNTRUSTED_STATUS
                     else:
-                        messages = [
-                            item.message for item in replies
-                            if item.message
-                        ]
-                        success = (
-                            len(replies) == control_fanout
-                            and all(item.success for item in replies)
+                        messages = [item.message for item in replies if item.message]
+                        success = len(replies) == control_fanout and all(
+                            item.success for item in replies
                         )
                         response.update(
                             success=success,
@@ -450,8 +452,7 @@ def _mount_route(
                             and len(records) == ranks
                             and all(
                                 record.get("status") == "reloaded"
-                                and record.get("adopted")
-                                == record.get("modules")
+                                and record.get("adopted") == record.get("modules")
                                 for record in records
                             )
                         )
@@ -483,19 +484,15 @@ def _mount_route(
                             # client's 900 s timeout noticed. Require
                             # each rank to step again before this
                             # engine is handed back as healthy.
-                            response["progress_gate"] = (
-                                await _gate_on_forward_progress(
-                                    state["worker"],
-                                    outstanding,
-                                    output_dir=output_dir,
-                                    ranks=ranks,
-                                    control_fanout=control_fanout,
-                                    baseline=progress_baseline,
-                                    acknowledged_after_ns=(
-                                        progress_acknowledged_ns),
-                                    timeout_seconds=(
-                                        PROGRESS_GATE_TIMEOUT_S),
-                                )
+                            response["progress_gate"] = await _gate_on_forward_progress(
+                                state["worker"],
+                                outstanding,
+                                output_dir=output_dir,
+                                ranks=ranks,
+                                control_fanout=control_fanout,
+                                baseline=progress_baseline,
+                                acknowledged_after_ns=(progress_acknowledged_ns),
+                                timeout_seconds=(PROGRESS_GATE_TIMEOUT_S),
                             )
         except ControlRefusal as error:
             # A clean refusal happens before any scheduler receives the
@@ -541,7 +538,8 @@ def _mount_route(
                     get_global_state = compat.global_state()
                     ContinueGenerationReqInput = compat.continue_request()
                     await get_global_state().tokenizer_manager.continue_generation(
-                        ContinueGenerationReqInput(torch_empty_cache=False))
+                        ContinueGenerationReqInput(torch_empty_cache=False)
+                    )
                     response["tokenizers_resumed"] = True
                 except BaseException as error:
                     response["tokenizers_resumed"] = False
@@ -549,8 +547,7 @@ def _mount_route(
                     status_code = 500
             if schedulers_paused and safe_to_resume:
                 try:
-                    await scheduler_lifecycle(
-                        SCHEDULER_CONTINUE_RPC_METHOD, attempt)
+                    await scheduler_lifecycle(SCHEDULER_CONTINUE_RPC_METHOD, attempt)
                     schedulers_paused = False
                     response["schedulers_resumed"] = True
                 except BaseException as error:
@@ -589,7 +586,8 @@ def _mount_route(
             return
         started.set()
         _serve_relayed_requests(
-            serve, output_dir, relay_endpoint, asyncio.get_running_loop())
+            serve, output_dir, relay_endpoint, asyncio.get_running_loop()
+        )
 
     # The mount itself may already be inside the serving loop: with several
     # tokenizer workers the engine builds TokenizerManager from inside

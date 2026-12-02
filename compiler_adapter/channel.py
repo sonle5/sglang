@@ -1,25 +1,26 @@
 """The addressed scheduler RPC channel, its hello, and the RPC worker."""
+
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures as futures
 import json
 import os
-from pathlib import Path
 import queue
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 from . import compat
 from .constants import (
+    _NOTHING_YET,
     CONTROL_HELLO_PREFIX,
     CONTROL_HELLO_TIMEOUT_S,
     CONTROL_POLL_SLICE_S,
     CONTROL_RANKS_PARAMETER,
     REPLY_TIMEOUT_S,
     RPC_METHOD,
-    _NOTHING_YET,
 )
 from .errors import ControlDeliveryError, ControlUndelivered
 
@@ -61,7 +62,7 @@ def _hello_rank(reply) -> int | None:
     if not message.startswith(CONTROL_HELLO_PREFIX):
         return None
     try:
-        record = json.loads(message[len(CONTROL_HELLO_PREFIX):])
+        record = json.loads(message[len(CONTROL_HELLO_PREFIX) :])
     except ValueError:
         return None
     rank = record.get("rank")
@@ -110,8 +111,7 @@ class _AddressedSchedulerChannel:
         # attention-DP the DP leaders are global ranks (0 and 2 for DP2/TP2),
         # so range(len(...)) would name ranks that can never answer.
         self._expected_ranks = tuple(sorted(expected_ranks))
-        self._control_ranks = _control_rank_sets(
-            self._expected_ranks, control_ranks)
+        self._control_ranks = _control_rank_sets(self._expected_ranks, control_ranks)
         self._encode = encode
         self._decode = decode
         self._make_request = make_request
@@ -178,8 +178,7 @@ class _AddressedSchedulerChannel:
             self._identities[rank] = identity
         if not expected <= set(self._identities):
             missing = [
-                rank for rank in self._expected_ranks
-                if rank not in self._identities
+                rank for rank in self._expected_ranks if rank not in self._identities
             ]
             raise ControlUndelivered(
                 f"scheduler ranks {missing} of "
@@ -189,7 +188,8 @@ class _AddressedSchedulerChannel:
                 f"{context}; ranks {sorted(self._identities)} did. Refusing "
                 "to send: a partial delivery would enter "
                 "handle_rpc_request's barrier on a subset of ranks and never "
-                "clear")
+                "clear"
+            )
 
     def call(self, request: dict):
         zmq = compat.zmq()
@@ -210,30 +210,27 @@ class _AddressedSchedulerChannel:
             # broadcasts that request across the root's TP group, so the
             # payload must also name every rank expected to execute it.
             parameters["control_rank"] = rank
-            parameters[CONTROL_RANKS_PARAMETER] = list(
-                self._control_ranks[rank])
+            parameters[CONTROL_RANKS_PARAMETER] = list(self._control_ranks[rank])
             payload = self._encode(self._make_request(method, parameters))
             try:
-                self._socket.send_multipart(
-                    [self._identities[rank], payload])
+                self._socket.send_multipart([self._identities[rank], payload])
             except zmq.ZMQError as error:
-                kind = ControlUndelivered if not delivered else (
-                    ControlDeliveryError)
+                kind = ControlUndelivered if not delivered else (ControlDeliveryError)
                 raise kind(
                     f"scheduler rank {rank} is not routable ({error}); "
                     f"{method}{f' poll {poll}' if poll else ''} reached "
                     f"ranks {delivered} and a partial delivery would "
-                    "deadlock the barrier") from error
+                    "deadlock the barrier"
+                ) from error
             delivered.append(rank)
-        by_identity = {
-            identity: rank for rank, identity in self._identities.items()
-        }
+        by_identity = {identity: rank for rank, identity in self._identities.items()}
         replies: dict[int, object] = {}
         started = time.monotonic()
         deadline = started + self._reply_timeout
         while len(replies) < len(ranks):
             received = self._receive(
-                deadline, yield_empty_slices=self._ranks_gone is not None)
+                deadline, yield_empty_slices=self._ranks_gone is not None
+            )
             if received is None:
                 break
             if received is _NOTHING_YET:
@@ -246,7 +243,8 @@ class _AddressedSchedulerChannel:
                         f"{time.monotonic() - started:.0f} s of a "
                         f"{self._reply_timeout:.0f} s bound; ranks "
                         f"{sorted(replies)} replied. No reply can arrive: "
-                        "cold-boot this engine")
+                        "cold-boot this engine"
+                    )
                 continue
             identity, reply = received
             hello = _hello_rank(reply)
@@ -262,14 +260,16 @@ class _AddressedSchedulerChannel:
             if rank is None:
                 raise ControlDeliveryError(
                     f"{method} drew a reply from an unknown scheduler "
-                    "identity; the rank-to-identity map is stale")
+                    "identity; the rank-to-identity map is stale"
+                )
             replies[rank] = reply
         missing = [rank for rank in ranks if rank not in replies]
         if missing:
             raise ControlDeliveryError(
                 f"scheduler ranks {missing} never replied to {method}"
                 f"{f' poll {poll}' if poll else ''} within "
-                f"{self._reply_timeout:.0f} s; ranks {sorted(replies)} did")
+                f"{self._reply_timeout:.0f} s; ranks {sorted(replies)} did"
+            )
         ordered = [replies[rank] for rank in ranks]
         return ordered if len(ordered) > 1 else ordered[0]
 
@@ -331,13 +331,13 @@ def _control_rank_sets(expected_ranks, control_ranks):
     if set(control_ranks) != set(expected_ranks):
         raise ValueError(
             "control_ranks must name exactly the addressed RPC roots "
-            f"{list(expected_ranks)}")
+            f"{list(expected_ranks)}"
+        )
     normalized = {}
     for root in expected_ranks:
         ranks = control_ranks[root]
         if not isinstance(ranks, (list, tuple)):
-            raise ValueError(
-                f"control_ranks[{root}] must be a list of scheduler ranks")
+            raise ValueError(f"control_ranks[{root}] must be a list of scheduler ranks")
         if (
             not ranks
             or any(type(rank) is not int or rank < 0 for rank in ranks)
@@ -345,10 +345,10 @@ def _control_rank_sets(expected_ranks, control_ranks):
         ):
             raise ValueError(
                 f"control_ranks[{root}] must contain unique non-negative "
-                "integer scheduler ranks")
+                "integer scheduler ranks"
+            )
         if root not in ranks:
-            raise ValueError(
-                f"control_ranks[{root}] must contain its RPC root")
+            raise ValueError(f"control_ranks[{root}] must contain its RPC root")
         normalized[root] = tuple(ranks)
     return normalized
 
@@ -369,12 +369,10 @@ def _control_rpc_scopes(ranks: int, control_fanout: int):
     if ranks % control_fanout:
         raise ValueError(
             f"{ranks} scheduler ranks do not partition into "
-            f"{control_fanout} collective scopes")
+            f"{control_fanout} collective scopes"
+        )
     width = ranks // control_fanout
-    return tuple(
-        tuple(range(root, root + width))
-        for root in range(0, ranks, width)
-    )
+    return tuple(tuple(range(root, root + width)) for root in range(0, ranks, width))
 
 
 def _control_channel_wiring(ranks: int, control_fanout: int):
@@ -395,26 +393,30 @@ def _control_rank_matches(control_rank, rank: int, control_ranks=None) -> None:
         if root != int(rank):
             raise RuntimeError(
                 f"control RPC addressed to rank {control_rank} reached rank "
-                f"{rank}; the rank-to-identity map is wrong")
+                f"{rank}; the rank-to-identity map is wrong"
+            )
         return
     if not isinstance(control_ranks, (list, tuple)):
         raise RuntimeError(
-            f"control RPC root rank {root} has malformed collective ranks")
+            f"control RPC root rank {root} has malformed collective ranks"
+        )
     if (
         not control_ranks
         or any(type(item) is not int or item < 0 for item in control_ranks)
         or len(set(control_ranks)) != len(control_ranks)
     ):
         raise RuntimeError(
-            f"control RPC root rank {root} has malformed collective ranks")
+            f"control RPC root rank {root} has malformed collective ranks"
+        )
     if root not in control_ranks:
         raise RuntimeError(
-            f"control RPC root rank {root} is not in collective ranks "
-            f"{control_ranks}")
+            f"control RPC root rank {root} is not in collective ranks {control_ranks}"
+        )
     if int(rank) not in control_ranks:
         raise RuntimeError(
             f"control RPC addressed to root rank {root} reached rank {rank} "
-            f"outside collective ranks {control_ranks}")
+            f"outside collective ranks {control_ranks}"
+        )
 
 
 def read_forward_progress(output_dir, ranks) -> dict:
@@ -448,18 +450,22 @@ def _announce_control_identity(scheduler, *, rank: int) -> bool:
         return False
     RpcReqOutput, sock_send = compat.rpc_output()
 
-    sock_send(socket, RpcReqOutput(
-        success=True,
-        message=CONTROL_HELLO_PREFIX + json.dumps(
-            {"rank": int(rank), "pid": os.getpid()}),
-    ))
+    sock_send(
+        socket,
+        RpcReqOutput(
+            success=True,
+            message=CONTROL_HELLO_PREFIX
+            + json.dumps({"rank": int(rank), "pid": os.getpid()}),
+        ),
+    )
     return True
 
 
 def collect_ranks(directory: Path, expected: int) -> tuple[list, list]:
     """The records found under one attempt, and the ranks missing."""
-    records = [json.loads(path.read_text())
-               for path in sorted(directory.glob("rank-*.json"))]
+    records = [
+        json.loads(path.read_text()) for path in sorted(directory.glob("rank-*.json"))
+    ]
     seen = {record["rank"] for record in records}
     return records, [rank for rank in range(expected) if rank not in seen]
 

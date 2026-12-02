@@ -1,9 +1,8 @@
 """Schemas, environment names, routes and timeouts of the control plugin."""
+
 from __future__ import annotations
 
 import re
-
-
 
 SCHEMA_VERSION = "nexusprof.sglang_engine_control.v3"
 
@@ -31,7 +30,8 @@ BANKED_ACTIVATION = "nexusprof banked candidate active: forward {sha256}"
 
 
 _INIT_ALL_CUDA_GRAPHS_TARGET = (
-    "sglang.srt.managers.scheduler.Scheduler.init_all_cuda_graphs")
+    "sglang.srt.managers.scheduler.Scheduler.init_all_cuda_graphs"
+)
 
 
 BASELINE_FORWARD_ATTR = "_nexusprof_baseline_forward"
@@ -201,16 +201,15 @@ UNTRUSTED_STATUS = 503
 OWNER_SCHEMA = "nexusprof.engine_control_owner.v1"
 
 
-_SCHEDULER_INIT_TARGET = (
-    "sglang.srt.managers.scheduler.Scheduler.__init__")
+_SCHEDULER_INIT_TARGET = "sglang.srt.managers.scheduler.Scheduler.__init__"
 
 
-_HTTP_SETUP_TARGET = (
-    "sglang.srt.entrypoints.http_server._setup_and_run_http_server")
+_HTTP_SETUP_TARGET = "sglang.srt.entrypoints.http_server._setup_and_run_http_server"
 
 
 _TOKENIZER_WORKER_INIT_TARGET = (
-    "sglang.srt.managers.tokenizer_manager.TokenizerManager.__init__")
+    "sglang.srt.managers.tokenizer_manager.TokenizerManager.__init__"
+)
 
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")

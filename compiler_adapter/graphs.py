@@ -1,4 +1,5 @@
 """The graph pool and the recapture of the graphs that run the forward."""
+
 from __future__ import annotations
 
 import itertools
@@ -9,7 +10,6 @@ import weakref
 from . import compat
 from .constants import RECAPTURE_ROLES
 from .errors import Refused
-
 
 # Graph owners are compared across a recapture, but the old owner is freed
 # before the new one is captured. ``id()`` alone is not identity there: the
@@ -65,8 +65,7 @@ def _graph_record(runner, attribute: str) -> dict:
 def _target_graphs(model_runner, *, speculative: bool) -> dict:
     decode = _graph_record(model_runner, "decode_cuda_graph_runner")
     graphs = {
-        "target_prefill": _graph_record(
-            model_runner, "prefill_cuda_graph_runner"),
+        "target_prefill": _graph_record(model_runner, "prefill_cuda_graph_runner"),
         "target_decode": decode,
     }
     if speculative:
@@ -95,15 +94,11 @@ def _target_graphs(model_runner, *, speculative: bool) -> dict:
 
 def _graph_owners(graphs: dict) -> set[str]:
     """Roles whose boot-time owner is a graph and needs recapture."""
-    return {
-        role for role, graph in graphs.items()
-        if graph["mode"] == "graph"
-    }
+    return {role for role, graph in graphs.items() if graph["mode"] == "graph"}
 
 
 def _innermost(function):
-    while isinstance(getattr(function, "__wrapped__", None),
-                     types.FunctionType):
+    while isinstance(getattr(function, "__wrapped__", None), types.FunctionType):
         function = function.__wrapped__
     return function
 
@@ -121,7 +116,8 @@ def _saved_pool_has_live_owner(saved_pool, pool_owners) -> bool:
 
 
 def _captured_pool_owners(
-    runner, attributes: tuple[str, ...],
+    runner,
+    attributes: tuple[str, ...],
 ) -> list:
     eager = getattr(runner, "eager_runner", None)
     owners = []
@@ -139,27 +135,39 @@ def _scheduler_pool_owners(scheduler, excluded_roles: set[str]) -> list:
     owners: SGLang's graph pool is shared, and a recapture never drops them.
     """
     owners = []
-    runners = list(getattr(
-        scheduler.tp_worker, "model_runner_list", None,
-    ) or [scheduler.tp_worker.model_runner])
+    runners = list(
+        getattr(
+            scheduler.tp_worker,
+            "model_runner_list",
+            None,
+        )
+        or [scheduler.tp_worker.model_runner]
+    )
     for runner in runners:
         attributes = []
         target_prefill_dropped = "target_prefill" in excluded_roles
         target_decode_dropped = bool(
-            {"target_decode", "target_verify"} & excluded_roles)
+            {"target_decode", "target_verify"} & excluded_roles
+        )
         if not target_prefill_dropped:
             attributes.append("prefill_cuda_graph_runner")
         if not target_decode_dropped:
             attributes.append("decode_cuda_graph_runner")
         owners.extend(_captured_pool_owners(runner, tuple(attributes)))
     for runner in _draft_runners(scheduler):
-        owners.extend(_captured_pool_owners(
-            runner, ("prefill_cuda_graph_runner", "decode_cuda_graph_runner")))
+        owners.extend(
+            _captured_pool_owners(
+                runner, ("prefill_cuda_graph_runner", "decode_cuda_graph_runner")
+            )
+        )
     return owners
 
 
 def _drop_elastic_cuda_graph_state_preserving_pool(
-    *, decode_runner, eager_runner, pool_owners=(),
+    *,
+    decode_runner,
+    eager_runner,
+    pool_owners=(),
 ) -> None:
     """Drop graph state without orphaning the process-shared graph pool.
 
@@ -173,8 +181,7 @@ def _drop_elastic_cuda_graph_state_preserving_pool(
     graph_pool = compat.graph_pool()
 
     saved_pool = graph_pool.get_global_graph_memory_pool()
-    restore_saved_pool = _saved_pool_has_live_owner(
-        saved_pool, pool_owners)
+    restore_saved_pool = _saved_pool_has_live_owner(saved_pool, pool_owners)
     try:
         cuda_graph_setup.drop_elastic_cuda_graph_state(
             decode_runner=decode_runner,
@@ -199,10 +206,7 @@ def _draft_runners(scheduler) -> list:
     runners = []
     by_role = getattr(worker, "weight_update_runners", None)
     if callable(by_role):
-        runners = [
-            runner for role, runner in by_role()
-            if role == "draft"
-        ]
+        runners = [runner for role, runner in by_role() if role == "draft"]
     if not runners:
         finder = getattr(worker, "_draft_model_runners", None)
         if callable(finder):
@@ -223,7 +227,10 @@ def _draft_runners(scheduler) -> list:
 
 
 def _release_prefill_graph(
-    model_runner, *, collect: bool = True, pool_owners=(),
+    model_runner,
+    *,
+    collect: bool = True,
+    pool_owners=(),
 ) -> None:
     eager = model_runner.eager_runner
     owner = model_runner.prefill_cuda_graph_runner
@@ -234,7 +241,8 @@ def _release_prefill_graph(
     if not callable(cleanup):
         raise Refused(
             "graph recapture cannot release the old prefill graph owner: "
-            "its backend has no cleanup method")
+            "its backend has no cleanup method"
+        )
     cleanup()
     model_runner.prefill_cuda_graph_runner = None
     del owner, eager
@@ -243,7 +251,9 @@ def _release_prefill_graph(
 
 
 def _prepare_runner_graph_recapture(
-    model_runner, *, pool_owners=(),
+    model_runner,
+    *,
+    pool_owners=(),
 ) -> None:
     eager = model_runner.eager_runner
     owner = model_runner.decode_cuda_graph_runner
@@ -280,7 +290,8 @@ def _collect_replaced_eager_runner(*, pool_owners=()) -> None:
 
 
 def _resolve_recapture_roles(
-    scheduler, requested: tuple[str, ...] | None,
+    scheduler,
+    requested: tuple[str, ...] | None,
 ) -> tuple[str, ...]:
     """Resolve graph roles before the forward is changed."""
     if requested is not None:
@@ -288,14 +299,12 @@ def _resolve_recapture_roles(
             raise Refused("recapture roles must not be empty")
         unknown = sorted(set(requested) - set(RECAPTURE_ROLES))
         if unknown:
-            raise Refused(
-                "unknown recapture roles: " + ", ".join(unknown))
+            raise Refused("unknown recapture roles: " + ", ".join(unknown))
         if len(set(requested)) != len(requested):
             raise Refused("recapture roles must not contain duplicates")
 
     speculative = not scheduler.spec_algorithm.is_none()
-    graphs = _target_graphs(
-        scheduler.tp_worker.model_runner, speculative=speculative)
+    graphs = _target_graphs(scheduler.tp_worker.model_runner, speculative=speculative)
     if (
         speculative
         and requested is not None
@@ -305,7 +314,8 @@ def _resolve_recapture_roles(
         # Under speculative decoding one graph owner serves both roles.
         raise Refused(
             "a speculative target_decode requires explicit target_verify in "
-            "recapture_roles")
+            "recapture_roles"
+        )
 
     graph_owners = _graph_owners(graphs)
     roles = graph_owners if requested is None else set(requested)
@@ -315,15 +325,15 @@ def _resolve_recapture_roles(
         if role not in graph_owners
     ]
     if missing:
-        detail = ", ".join(
-            f"{role} ({mode})" for role, mode in sorted(missing))
-        raise Refused(
-            f"recapture roles are not graph-backed at boot: {detail}")
+        detail = ", ".join(f"{role} ({mode})" for role, mode in sorted(missing))
+        raise Refused(f"recapture roles are not graph-backed at boot: {detail}")
     return tuple(role for role in RECAPTURE_ROLES if role in roles)
 
 
 def _recapture_target(
-    model_runner, roles: set[str], pool_owners=(),
+    model_runner,
+    roles: set[str],
+    pool_owners=(),
 ) -> list[str]:
     recaptured = []
     eager = model_runner.eager_runner
@@ -335,17 +345,13 @@ def _recapture_target(
     )
     if "target_prefill" in roles:
         _release_prefill_graph(
-            model_runner, collect=not decode_roles, pool_owners=owners)
-    if (
-        decode_roles
-        and model_runner.decode_cuda_graph_runner not in (None, eager)
-    ):
-        _prepare_runner_graph_recapture(
-            model_runner, pool_owners=owners)
+            model_runner, collect=not decode_roles, pool_owners=owners
+        )
+    if decode_roles and model_runner.decode_cuda_graph_runner not in (None, eager):
+        _prepare_runner_graph_recapture(model_runner, pool_owners=owners)
         model_runner.recapture_decode_cuda_graph()
         recaptured.extend(
-            role for role in ("target_decode", "target_verify")
-            if role in decode_roles
+            role for role in ("target_decode", "target_verify") if role in decode_roles
         )
     if prefill_was_graph:
         model_runner.init_prefill_cuda_graph()
@@ -354,7 +360,9 @@ def _recapture_target(
 
 
 def _recapture_engine(
-    scheduler, topology: dict, recapture_roles: tuple[str, ...] | None = None,
+    scheduler,
+    topology: dict,
+    recapture_roles: tuple[str, ...] | None = None,
     role_seconds: dict | None = None,
 ) -> tuple[list[str], list[str]]:
     """Recapture the declared roles and return role and physical phases.
@@ -363,33 +371,42 @@ def _recapture_engine(
     """
     if recapture_roles is None:
         recapture_roles = _resolve_recapture_roles(scheduler, None)
-    target_runners = list(getattr(
-        scheduler.tp_worker, "model_runner_list",
-        [scheduler.tp_worker.model_runner],
-    ) or [scheduler.tp_worker.model_runner])
+    target_runners = list(
+        getattr(
+            scheduler.tp_worker,
+            "model_runner_list",
+            [scheduler.tp_worker.model_runner],
+        )
+        or [scheduler.tp_worker.model_runner]
+    )
     roles = set(recapture_roles)
     recaptured = []
     target_roles = {
-        "target_decode", "target_verify", "target_prefill",
+        "target_decode",
+        "target_verify",
+        "target_prefill",
     } & roles
     if len(target_runners) > 1 and target_roles:
-        raise RuntimeError(
-            "target graph roles require exactly one model runner")
+        raise RuntimeError("target graph roles require exactly one model runner")
     target_started = time.perf_counter()
     for runner in target_runners if target_roles else ():
-        recaptured.extend(_recapture_target(
-            runner, roles,
-            pool_owners=_scheduler_pool_owners(scheduler, roles),
-        ))
+        recaptured.extend(
+            _recapture_target(
+                runner,
+                roles,
+                pool_owners=_scheduler_pool_owners(scheduler, roles),
+            )
+        )
     target_seconds = time.perf_counter() - target_started
     if role_seconds is not None:
-        role_seconds.update({
-            "target": target_seconds,
-            "roles": list(recapture_roles),
-        })
+        role_seconds.update(
+            {
+                "target": target_seconds,
+                "roles": list(recapture_roles),
+            }
+        )
     missing = [
-        role for role in RECAPTURE_ROLES
-        if role in roles and role not in recaptured
+        role for role in RECAPTURE_ROLES if role in roles and role not in recaptured
     ]
     if missing:
         raise RuntimeError(
@@ -400,7 +417,8 @@ def _recapture_engine(
     if missing:
         raise RuntimeError(
             "graph owners present at boot disappeared after recapture: "
-            + ", ".join(missing))
+            + ", ".join(missing)
+        )
     phases = []
     if roles & {"target_decode", "target_verify"}:
         phases.append("target:0:decode")
@@ -416,6 +434,7 @@ def _graph_ids(scheduler) -> dict[str, int]:
         speculative=not scheduler.spec_algorithm.is_none(),
     )
     return {
-        role: graph["object_id"] for role, graph in graphs.items()
+        role: graph["object_id"]
+        for role, graph in graphs.items()
         if graph["mode"] == "graph"
     }

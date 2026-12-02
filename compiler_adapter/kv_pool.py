@@ -1,4 +1,5 @@
 """The KV-pool preservation check across a reload."""
+
 from __future__ import annotations
 
 from .graphs import _draft_runners
@@ -35,11 +36,13 @@ def kv_pool_snapshot(scheduler) -> dict:
     drafts = _draft_runners(scheduler)
     draft_runner = drafts[0] if drafts else None
     draft_pool = (
-        None if draft_runner is None
+        None
+        if draft_runner is None
         else getattr(draft_runner, "token_to_kv_pool", None)
     )
     draft_allocator = (
-        None if draft_runner is None
+        None
+        if draft_runner is None
         else getattr(draft_runner, "token_to_kv_pool_allocator", None)
     )
     return {
@@ -47,11 +50,10 @@ def kv_pool_snapshot(scheduler) -> dict:
         "target_allocator": _pool_record(target_allocator),
         "draft_pool": _pool_record(draft_pool),
         "draft_allocator": _pool_record(draft_allocator),
-        "shared_target_pool": (
-            target_pool is not None and target_pool is draft_pool),
+        "shared_target_pool": (target_pool is not None and target_pool is draft_pool),
         "shared_target_allocator": (
-            target_allocator is not None
-            and target_allocator is draft_allocator),
+            target_allocator is not None and target_allocator is draft_allocator
+        ),
     }
 
 
@@ -66,7 +68,8 @@ def _assert_kv_pools_preserved(before: dict, after: dict) -> None:
         draft = after.get("draft_pool")
         target = after.get("target_pool")
         if (
-            draft is None or target is None
+            draft is None
+            or target is None
             or draft.get("object_id") != target.get("object_id")
             or draft.get("data_ptr") != target.get("data_ptr")
             or draft.get("size") != target.get("size")
@@ -76,7 +79,8 @@ def _assert_kv_pools_preserved(before: dict, after: dict) -> None:
         draft = after.get("draft_allocator")
         target = after.get("target_allocator")
         if (
-            draft is None or target is None
+            draft is None
+            or target is None
             or draft.get("object_id") != target.get("object_id")
             or draft.get("size") != target.get("size")
         ):
@@ -84,4 +88,5 @@ def _assert_kv_pools_preserved(before: dict, after: dict) -> None:
     if changed:
         raise RuntimeError(
             "shared target KV pool changed during draft recapture: "
-            + ", ".join(changed))
+            + ", ".join(changed)
+        )

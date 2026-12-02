@@ -1,10 +1,11 @@
 """One rank's hot reload: swap, recapture, restore."""
+
 from __future__ import annotations
 
 import functools
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Callable
 
 from .constants import (
@@ -46,26 +47,33 @@ from .records import (
 from .stop import DEFAULT_STOP_DEADLINE_S, _stop_confirmed
 
 
-def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
-               allowed: tuple[str, ...], rank: int,
-               gather: Callable[[object], list],
-               stop_engine: Callable[[], None],
-               forward: str | None = None,
-               forward_sha256: str | None = None,
-               stock_forward: bool = False,
-               restore: bool = False,
-               recapture_roles: tuple[str, ...] | None = None,
-               leader_rank: int = 0,
-               leader_count: int = 1,
-               tp_rank: int | None = None,
-               attn_tp_rank: int | None = None,
-               stop_pid: int | None = None,
-               stop_deadline_seconds: float = DEFAULT_STOP_DEADLINE_S,
-               topology: dict | None = None,
-               _write: Callable[[object, dict], None] | None = None,
-               _alive: Callable[[], bool] | None = None,
-               _escalate: Callable[[], None] | None = None,
-               _kill: Callable[[int, int], None] | None = None) -> dict:
+def hot_reload(
+    scheduler,
+    *,
+    job: str,
+    attempt: str,
+    output_dir,
+    allowed: tuple[str, ...],
+    rank: int,
+    gather: Callable[[object], list],
+    stop_engine: Callable[[], None],
+    forward: str | None = None,
+    forward_sha256: str | None = None,
+    stock_forward: bool = False,
+    restore: bool = False,
+    recapture_roles: tuple[str, ...] | None = None,
+    leader_rank: int = 0,
+    leader_count: int = 1,
+    tp_rank: int | None = None,
+    attn_tp_rank: int | None = None,
+    stop_pid: int | None = None,
+    stop_deadline_seconds: float = DEFAULT_STOP_DEADLINE_S,
+    topology: dict | None = None,
+    _write: Callable[[object, dict], None] | None = None,
+    _alive: Callable[[], bool] | None = None,
+    _escalate: Callable[[], None] | None = None,
+    _kill: Callable[[int, int], None] | None = None,
+) -> dict:
     """Swap ``model.forward`` on every rank together, then recapture.
 
     ``gather`` returns every rank's value; ranks call it in the same
@@ -79,19 +87,24 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
     and the stop is confirmed rather than assumed; see
     :func:`_stop_confirmed`.
     """
-    record = {"schema_version": SCHEMA_VERSION, "job": job,
-              "attempt": attempt, "rank": rank, "pid": os.getpid(),
-              "modules": {}, "adopted": {}, "forward": None,
-              "recapture_roles": [], "recaptured": [],
-              "leader_rank": leader_rank,
-              "leader_count": leader_count,
-              "tp_rank": rank if tp_rank is None else tp_rank,
-              "attn_tp_rank": (
-                  rank - leader_rank
-                  if attn_tp_rank is None else attn_tp_rank
-              ),
-              "topology": topology or {"kind": "single_rank"},
-              "seconds": {}}
+    record = {
+        "schema_version": SCHEMA_VERSION,
+        "job": job,
+        "attempt": attempt,
+        "rank": rank,
+        "pid": os.getpid(),
+        "modules": {},
+        "adopted": {},
+        "forward": None,
+        "recapture_roles": [],
+        "recaptured": [],
+        "leader_rank": leader_rank,
+        "leader_count": leader_count,
+        "tp_rank": rank if tp_rank is None else tp_rank,
+        "attn_tp_rank": (rank - leader_rank if attn_tp_rank is None else attn_tp_rank),
+        "topology": topology or {"kind": "single_rank"},
+        "seconds": {},
+    }
     path = Path(output_dir) / job / attempt / f"rank-{rank}.json"
     recapture_failed = False
     write = _write_record if _write is None else _write
@@ -100,9 +113,12 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
         # Nothing was swapped since boot, so the engine already serves its
         # baseline. Every rank decides alike from its own model, so no rank
         # enters a collective the others skip.
-        record.update(status="reloaded", restore=True, baseline=True,
-                      seconds={"swap": 0.0, "recapture": 0.0,
-                               "recapture_by_role": {}})
+        record.update(
+            status="reloaded",
+            restore=True,
+            baseline=True,
+            seconds={"swap": 0.0, "recapture": 0.0, "recapture_by_role": {}},
+        )
         os.environ[ACTIVE_JOB_ENV] = job
         write(path, record)
         return record
@@ -111,39 +127,49 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
 
     def expected_forward(stage: str):
         installed = (
-            None if stage == "prepare"
-            else True if forward_prepared is not None
-            else False if forward_restore else None
+            None
+            if stage == "prepare"
+            else True
+            if forward_prepared is not None
+            else False
+            if forward_restore
+            else None
         )
-        digest = (
-            None if forward_prepared is None else forward_prepared["sha256"])
+        digest = None if forward_prepared is None else forward_prepared["sha256"]
         return installed, digest
 
-    def agree(stage: str, roles: tuple[str, ...],
-              error: BaseException | None) -> list:
+    def agree(stage: str, roles: tuple[str, ...], error: BaseException | None) -> list:
         if error is not None:
             record[f"{stage}_error"] = repr(error)
             write(path, record)
-        statuses = gather({
-            "schema_version": TRANSACTION_SCHEMA,
-            "stage": stage,
-            "rank": rank,
-            "leader_rank": leader_rank,
-            "leader_count": leader_count,
-            "recapture_roles": list(roles),
-            "topology": record["topology"],
-            "error": None if error is None else repr(error),
-            "forward_installed": _forward_installed(scheduler),
-            "forward_sha256": (
-                None if record.get("forward") is None
-                else record["forward"].get("sha256")
-            ),
-        })
+        statuses = gather(
+            {
+                "schema_version": TRANSACTION_SCHEMA,
+                "stage": stage,
+                "rank": rank,
+                "leader_rank": leader_rank,
+                "leader_count": leader_count,
+                "recapture_roles": list(roles),
+                "topology": record["topology"],
+                "error": None if error is None else repr(error),
+                "forward_installed": _forward_installed(scheduler),
+                "forward_sha256": (
+                    None
+                    if record.get("forward") is None
+                    else record["forward"].get("sha256")
+                ),
+            }
+        )
         installed, digest = expected_forward(stage)
         failed = _transaction_group_failures(
-            statuses, stage=stage, topology=record["topology"],
-            recapture_roles=roles, leader_count=leader_count,
-            forward_installed=installed, forward_sha256=digest)
+            statuses,
+            stage=stage,
+            topology=record["topology"],
+            recapture_roles=roles,
+            leader_count=leader_count,
+            forward_installed=installed,
+            forward_sha256=digest,
+        )
         record[f"{stage}_group"] = statuses
         if failed:
             record.update(status=f"{stage} failed", ranks_failed=failed)
@@ -157,18 +183,20 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
         if (forward is not None or stock_forward) and not allowed:
             raise Refused(
                 f"forward swaps require {MODULES_ENV} to opt in with at "
-                "least one module prefix")
+                "least one module prefix"
+            )
         forward_prepared = (
-            _stock_forward(_forward_model(scheduler)) if stock_forward
-            else None if forward is None
+            _stock_forward(_forward_model(scheduler))
+            if stock_forward
+            else None
+            if forward is None
             else _prepare_forward(output_dir, forward, forward_sha256)
         )
         error = None
     except Exception as caught:
         error = caught
     if error is None and forward_prepared is not None:
-        record["forward"] = {
-            key: forward_prepared[key] for key in ("path", "sha256")}
+        record["forward"] = {key: forward_prepared[key] for key in ("path", "sha256")}
     record["restore"] = restore
     try:
         agree("prepare", roles, error)
@@ -181,10 +209,12 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
                 undo.append(functools.partial(_return_to, boot))
                 reference = take_reference(model, undo)
                 candidate = (
-                    forward_prepared["candidate"] if stock_forward
+                    forward_prepared["candidate"]
+                    if stock_forward
                     else _exec_forward(
-                        forward_prepared, job=job, attempt=attempt,
-                        rank=rank))
+                        forward_prepared, job=job, attempt=attempt, rank=rank
+                    )
+                )
                 _swap_forward(model, candidate, undo, boot)
                 record["forward"]["installed"] = True
                 check_layout(model, reference)
@@ -228,11 +258,10 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
         try:
             kv_pools_before = kv_pool_snapshot(scheduler)
             recaptured, phases = _recapture_engine(
-                scheduler, record["topology"], roles,
-                role_seconds=role_seconds)
+                scheduler, record["topology"], roles, role_seconds=role_seconds
+            )
             kv_pools_after = kv_pool_snapshot(scheduler)
-            record["kv_pools"] = {
-                "before": kv_pools_before, "after": kv_pools_after}
+            record["kv_pools"] = {"before": kv_pools_before, "after": kv_pools_after}
             _assert_kv_pools_preserved(kv_pools_before, kv_pools_after)
             if reference is not None:
                 check_layout(_forward_model(scheduler), reference)
@@ -244,25 +273,31 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
             recapture_error = caught
             graphs_after = None
         installed, digest = expected_forward("recapture")
-        statuses = gather({
-            "schema_version": RECAPTURE_SCHEMA,
-            "rank": rank,
-            "topology": record["topology"],
-            "recapture_roles": list(roles),
-            "recaptured": record["recaptured"],
-            "error": (
-                None if recapture_error is None else repr(recapture_error)),
-            "graphs_before": graphs_before,
-            "graphs_after": graphs_after,
-            "forward_installed": _forward_installed(scheduler),
-            "forward_sha256": (
-                None if record.get("forward") is None
-                else record["forward"].get("sha256")
-            ),
-        })
+        statuses = gather(
+            {
+                "schema_version": RECAPTURE_SCHEMA,
+                "rank": rank,
+                "topology": record["topology"],
+                "recapture_roles": list(roles),
+                "recaptured": record["recaptured"],
+                "error": (None if recapture_error is None else repr(recapture_error)),
+                "graphs_before": graphs_before,
+                "graphs_after": graphs_after,
+                "forward_installed": _forward_installed(scheduler),
+                "forward_sha256": (
+                    None
+                    if record.get("forward") is None
+                    else record["forward"].get("sha256")
+                ),
+            }
+        )
         group_failures = _recapture_group_failures(
-            statuses, record["topology"], recapture_roles=roles,
-            forward_installed=installed, forward_sha256=digest)
+            statuses,
+            record["topology"],
+            recapture_roles=roles,
+            forward_installed=installed,
+            forward_sha256=digest,
+        )
         record["recapture_group"] = statuses
         if group_failures:
             record.update(
@@ -272,7 +307,8 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
             )
             recapture_failed = True
             failure = RuntimeError(
-                f"recapture failed on the rank group: {group_failures}")
+                f"recapture failed on the rank group: {group_failures}"
+            )
             # Written before the stop: the stop signals the process that
             # owns this one, so a record left until ``finally`` races the
             # teardown it describes.
@@ -294,9 +330,7 @@ def hot_reload(scheduler, *, job: str, attempt: str, output_dir,
                 kill=_kill,
             )
             if not record["stop"]["confirmed"]:
-                _note(
-                    failure,
-                    f"engine stop was not confirmed: {record['stop']!r}")
+                _note(failure, f"engine stop was not confirmed: {record['stop']!r}")
             try:
                 write(path, record)
             except Exception as write_error:
