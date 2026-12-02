@@ -7,9 +7,9 @@ any miss."""
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from build_rust_extensions import MODULES, TREE_CORE, declared_modules
 
@@ -27,21 +27,23 @@ class _Popen(_popen):
 
 subprocess.Popen = _Popen
 
+import sglang
 from sglang.srt.mem_cache.cache_init_params import CacheInitParams
 from sglang.srt.mem_cache.unified_cache import tree_core_registry
 from sglang.srt.rust_extensions import load_rust_extension
-import sglang
 
 # python/sglang/__init__.py -> the checkout's rust/, which the image built.
 declared = declared_modules(Path(sglang.__file__).parents[2] / "rust")
 
 # The selector runs before any import of the TreeCore module, as in a boot.
 params = CacheInitParams.__new__(CacheInitParams)
-for name, value in {"enable_session_radix_cache": False,
-                    "tree_slots": None,
-                    "component_registry_override": None,
-                    "token_to_kv_pool_allocator": None,
-                    "tree_core_backend": None}.items():
+for name, value in {
+    "enable_session_radix_cache": False,
+    "tree_slots": None,
+    "component_registry_override": None,
+    "token_to_kv_pool_allocator": None,
+    "tree_core_backend": None,
+}.items():
     object.__setattr__(params, name, value)
 reason = tree_core_registry._rust_fallback_reason(params)
 backend = tree_core_registry.select_tree_core_backend(params)
@@ -49,12 +51,20 @@ loaded = {}
 for module in MODULES:
     if module == TREE_CORE:
         from sglang.srt.mem_cache.rust_tree_core.extension import bindings
+
         loaded[module] = bindings.__file__
     else:
         loaded[module] = load_rust_extension(module).__file__
-result = {"fallback_reason": reason, "backend": backend, "loaded": loaded,
-          "subprocesses": [str(argv) for argv in spawned],
-          "undeclared": sorted(set(MODULES) ^ declared)}
+result = {
+    "fallback_reason": reason,
+    "backend": backend,
+    "loaded": loaded,
+    "subprocesses": [str(argv) for argv in spawned],
+    "undeclared": sorted(set(MODULES) ^ declared),
+}
 print(json.dumps(result))
-sys.exit(0 if reason is None and backend == "rust" and not spawned
-         and not result["undeclared"] else 1)
+sys.exit(
+    0
+    if reason is None and backend == "rust" and not spawned and not result["undeclared"]
+    else 1
+)

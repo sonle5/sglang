@@ -16,8 +16,9 @@ It holds two things:
   adapting. It turns this repository at a commit into a bootable image, as
   `docker/rocm.Dockerfile` does for upstream (where aiter is pinned and
   built). It starts from the published image and replaces only `python/`,
-  `rust/` and the Rust extensions; aiter, torch, triton, other dependencies
-  and the AOT kernels come from that base unchanged.
+  `rust/`, the Rust extensions and any dependency the recipe pins
+  explicitly (now `sgl-deepseek-recipe` 0.2.2); aiter, torch, triton, other
+  dependencies and the AOT kernels come from that base unchanged.
 
 ## Changing the recipe
 

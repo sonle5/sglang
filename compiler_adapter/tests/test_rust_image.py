@@ -16,14 +16,15 @@ import compiler_adapter
 PACKAGE = Path(compiler_adapter.__file__).parent
 RUST = PACKAGE.parent / "rust"
 
-pytestmark = pytest.mark.skipif(not RUST.is_dir(),
-                                reason="no rust/ beside compiler_adapter")
+pytestmark = pytest.mark.skipif(
+    not RUST.is_dir(), reason="no rust/ beside compiler_adapter"
+)
 
 
 def _build_script():
     spec = importlib.util.spec_from_file_location(
-        "build_rust_extensions",
-        PACKAGE / "rust_image" / "build_rust_extensions.py")
+        "build_rust_extensions", PACKAGE / "rust_image" / "build_rust_extensions.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -39,5 +40,6 @@ def test_a_new_crate_s_module_is_declared(tmp_path):
     crate = tmp_path / "sglang-new"
     crate.mkdir()
     (crate / "Cargo.toml").write_text(
-        '[package.metadata.sglang]\npython-module = "sglang.srt.x._new"\n')
+        '[package.metadata.sglang]\npython-module = "sglang.srt.x._new"\n'
+    )
     assert _build_script().declared_modules(tmp_path) == {"sglang.srt.x._new"}

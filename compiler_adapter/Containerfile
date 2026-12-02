@@ -48,12 +48,16 @@ RUN cp python/pyproject_other.toml python/pyproject.toml \
     python3 -m pip install --no-deps --no-cache-dir -e python \
  && python3 -c "import sglang; assert sglang.__file__.startswith('/sgl-workspace/sglang/python/'), sglang.__file__"
 COPY compiler_adapter/rust_image /tmp/rust-image
+# CARGO_HOME holds the fetched crates; it is removed with the toolchain.
 RUN cd rust \
- && PATH=/opt/rust-1.92.0/bin:$PATH cargo fetch --locked \
- && PATH=/opt/rust-1.92.0/bin:$PATH cargo fetch --locked --manifest-path sglang-radix-tree/Cargo.toml \
- && PATH=/opt/rust-1.92.0/bin:$PATH CARGO_NET_OFFLINE=true SGLANG_CACHE_DIR=/tmp/rust-build python3 /tmp/rust-image/build_rust_extensions.py \
+ && export PATH=/opt/rust-1.92.0/bin:$PATH CARGO_HOME=/tmp/cargo-home \
+ && cargo fetch --locked \
+ && cargo fetch --locked --manifest-path sglang-radix-tree/Cargo.toml \
+ && CARGO_NET_OFFLINE=true SGLANG_CACHE_DIR=/tmp/rust-build python3 /tmp/rust-image/build_rust_extensions.py \
  && python3 /tmp/rust-image/check_offline.py \
- && rm -rf /tmp/rust-build /tmp/rust-image /opt/rust-1.92.0
+ && rm -rf /tmp/rust-build /tmp/rust-image /tmp/cargo-home /opt/rust-1.92.0
+# A boot never builds a Rust extension; a missing one fails instead.
+ENV SGLANG_RUST_BUILD_MODE=never
 COPY compiler_adapter /tmp/compiler_adapter
 RUN python3 -m pip install --no-deps --no-cache-dir /tmp/compiler_adapter \
  && rm -rf /tmp/compiler_adapter \

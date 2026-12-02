@@ -18,10 +18,12 @@ from pathlib import Path
 
 #: The python-module of every crate under the image's rust/ that declares
 #: one ([package.metadata.sglang] in rust/*/Cargo.toml at fb3c2f27).
-MODULES = ["sglang.srt.rust_extensions._multimodal",
-           "sglang.srt.rust_extensions._server",
-           "sglang.srt.rust_extensions._bench",
-           "sglang.srt.mem_cache.rust_tree_core.mem_cache"]
+MODULES = [
+    "sglang.srt.rust_extensions._multimodal",
+    "sglang.srt.rust_extensions._server",
+    "sglang.srt.rust_extensions._bench",
+    "sglang.srt.mem_cache.rust_tree_core.mem_cache",
+]
 TREE_CORE = "sglang.srt.mem_cache.rust_tree_core.mem_cache"
 
 
@@ -31,8 +33,7 @@ def declared_modules(rust: Path) -> set[str]:
     declared = set()
     for manifest in rust.glob("*/Cargo.toml"):
         package = tomllib.loads(manifest.read_text()).get("package", {})
-        module = package.get("metadata", {}).get("sglang", {}).get(
-            "python-module")
+        module = package.get("metadata", {}).get("sglang", {}).get("python-module")
         if module:
             declared.add(module)
     return declared
@@ -43,15 +44,17 @@ def build(module: str) -> Path:
     if module == TREE_CORE:
         # Links libtorch: extension.py passes torch_build_configuration's env.
         built = importlib.import_module(
-            "sglang.srt.mem_cache.rust_tree_core.extension").bindings
+            "sglang.srt.mem_cache.rust_tree_core.extension"
+        ).bindings
     else:
         from sglang.srt.rust_extensions import load_rust_extension
 
         built = load_rust_extension(module)
     package, _, _ = module.rpartition(".")
-    destination = Path(importlib.util.find_spec(package)
-                       .submodule_search_locations[0]) / Path(
-                           built.__file__).name
+    destination = (
+        Path(importlib.util.find_spec(package).submodule_search_locations[0])
+        / Path(built.__file__).name
+    )
     shutil.copyfile(built.__file__, destination)
     return destination
 
