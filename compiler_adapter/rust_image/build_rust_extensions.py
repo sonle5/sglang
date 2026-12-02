@@ -12,6 +12,7 @@ raises, which fails the image build."""
 import importlib
 import importlib.util
 import os
+import shlex
 import shutil
 import tomllib
 from pathlib import Path
@@ -25,6 +26,16 @@ MODULES = [
     "sglang.srt.mem_cache.rust_tree_core.mem_cache",
 ]
 TREE_CORE = "sglang.srt.mem_cache.rust_tree_core.mem_cache"
+#: What a Rust build runs; check_offline.py fails if an import spawns one.
+#: Other spawns (rocminfo, hipconfig, git from the base's imports) are allowed.
+BUILD_TOOLS = {"cargo", "rustc", "rustup"}
+
+
+def runs_build_tool(args) -> bool:
+    """Whether a subprocess argv (a list, or a shell string) starts a
+    command in BUILD_TOOLS."""
+    words = shlex.split(args) if isinstance(args, str) else [os.fspath(a) for a in args]
+    return any(Path(word).name in BUILD_TOOLS for word in words)
 
 
 def declared_modules(rust: Path) -> set[str]:

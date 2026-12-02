@@ -43,3 +43,21 @@ def test_a_new_crate_s_module_is_declared(tmp_path):
         '[package.metadata.sglang]\npython-module = "sglang.srt.x._new"\n'
     )
     assert _build_script().declared_modules(tmp_path) == {"sglang.srt.x._new"}
+
+
+def test_only_build_tool_spawns_fail_the_offline_check():
+    # The 8879d120 image build: importing sglang on the base runs these.
+    runs_build_tool = _build_script().runs_build_tool
+    for allowed in (
+        ["/opt/venv/bin/hipconfig", "--version"],
+        ["/opt/venv/bin/rocminfo"],
+        ["git", "rev-parse", "--short", "HEAD"],
+        "rocminfo | grep 'gfx' -A 100",
+    ):
+        assert not runs_build_tool(allowed)
+    for build in (
+        ["cargo", "build", "--release", "--locked"],
+        [Path("/opt/rust-1.92.0/bin/rustc"), "-vV"],
+        "rustup run stable cargo --version",
+    ):
+        assert runs_build_tool(build)

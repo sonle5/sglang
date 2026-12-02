@@ -1,7 +1,9 @@
 """Run in the derived image (the image build runs it last; ops run it with
 no network before a boot): each Rust extension in MODULES imports as
 bundled under SGLANG_RUST_BUILD_MODE=never, the TreeCore selector resolves
-to rust, neither runs a subprocess, and MODULES is every python-module the
+to rust, neither runs cargo, rustc or rustup (other subprocesses, such as
+the base's rocminfo and git probes, are listed but allowed), and MODULES
+is every python-module the
 image's rust/*/Cargo.toml declares. Prints one JSON line; exits 1 on
 any miss."""
 
@@ -11,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build_rust_extensions import MODULES, TREE_CORE, declared_modules
+from build_rust_extensions import MODULES, TREE_CORE, declared_modules, runs_build_tool
 
 os.environ["SGLANG_RUST_BUILD_MODE"] = "never"
 spawned = []
@@ -60,11 +62,15 @@ result = {
     "backend": backend,
     "loaded": loaded,
     "subprocesses": [str(argv) for argv in spawned],
+    "builds": [str(argv) for argv in spawned if runs_build_tool(argv)],
     "undeclared": sorted(set(MODULES) ^ declared),
 }
 print(json.dumps(result))
 sys.exit(
     0
-    if reason is None and backend == "rust" and not spawned and not result["undeclared"]
+    if reason is None
+    and backend == "rust"
+    and not result["builds"]
+    and not result["undeclared"]
     else 1
 )
