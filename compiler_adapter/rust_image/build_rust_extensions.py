@@ -13,6 +13,7 @@ import importlib
 import importlib.util
 import os
 import shutil
+import tomllib
 from pathlib import Path
 
 #: The python-module of every crate under the image's rust/ that declares
@@ -22,6 +23,19 @@ MODULES = ["sglang.srt.rust_extensions._multimodal",
            "sglang.srt.rust_extensions._bench",
            "sglang.srt.mem_cache.rust_tree_core.mem_cache"]
 TREE_CORE = "sglang.srt.mem_cache.rust_tree_core.mem_cache"
+
+
+def declared_modules(rust: Path) -> set[str]:
+    """The python-module every rust/*/Cargo.toml declares
+    ([package.metadata.sglang]), which MODULES must equal."""
+    declared = set()
+    for manifest in rust.glob("*/Cargo.toml"):
+        package = tomllib.loads(manifest.read_text()).get("package", {})
+        module = package.get("metadata", {}).get("sglang", {}).get(
+            "python-module")
+        if module:
+            declared.add(module)
+    return declared
 
 
 def build(module: str) -> Path:

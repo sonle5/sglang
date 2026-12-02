@@ -1,15 +1,17 @@
 """Run in the derived image (the image build runs it last; ops run it with
 no network before a boot): each Rust extension in MODULES imports as
 bundled under SGLANG_RUST_BUILD_MODE=never, the TreeCore selector resolves
-to rust, and neither runs a subprocess. Prints one JSON line; exits 1 on
+to rust, neither runs a subprocess, and MODULES is every python-module the
+image's rust/*/Cargo.toml declares. Prints one JSON line; exits 1 on
 any miss."""
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
-from build_rust_extensions import MODULES, TREE_CORE
+from build_rust_extensions import MODULES, TREE_CORE, declared_modules
 
 os.environ["SGLANG_RUST_BUILD_MODE"] = "never"
 spawned = []
@@ -28,6 +30,10 @@ subprocess.Popen = _Popen
 from sglang.srt.mem_cache.cache_init_params import CacheInitParams
 from sglang.srt.mem_cache.unified_cache import tree_core_registry
 from sglang.srt.rust_extensions import load_rust_extension
+import sglang
+
+# python/sglang/__init__.py -> the checkout's rust/, which the image built.
+declared = declared_modules(Path(sglang.__file__).parents[2] / "rust")
 
 # The selector runs before any import of the TreeCore module, as in a boot.
 params = CacheInitParams.__new__(CacheInitParams)
@@ -47,6 +53,8 @@ for module in MODULES:
     else:
         loaded[module] = load_rust_extension(module).__file__
 result = {"fallback_reason": reason, "backend": backend, "loaded": loaded,
-          "subprocesses": [str(argv) for argv in spawned]}
+          "subprocesses": [str(argv) for argv in spawned],
+          "undeclared": sorted(set(MODULES) ^ declared)}
 print(json.dumps(result))
-sys.exit(0 if reason is None and backend == "rust" and not spawned else 1)
+sys.exit(0 if reason is None and backend == "rust" and not spawned
+         and not result["undeclared"] else 1)
