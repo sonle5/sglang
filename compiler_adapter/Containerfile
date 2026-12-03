@@ -18,6 +18,14 @@
 #   rust/rust-toolchain.toml pins) and installed as bundled modules, so a
 #   boot imports them without cargo or a network (rust_image/check_offline.py
 #   fails the build otherwise); then compiler_adapter.
+# - From SGLang b947a615, the last commit before #50732 deleted it:
+#   sgl-model-gateway 0.3.2 and its sglang_router Python package, which the
+#   published DeepSeek-V4.1 launches start as their front end
+#   (python3 -m sglang_router.launch_router). BASE ships only the newer
+#   sgl-router binary, whose flags differ. Its source comes from GitHub's
+#   archive of that commit, checked by sha256; its crates are pinned by
+#   rust_image/sgl-model-gateway-0.3.2.Cargo.lock and built offline with
+#   Rust 1.92.0.
 # Any other change to dependencies or to the AOT kernels at COMMIT is not
 # picked up; that needs a new BASE. Crates are fetched with cargo fetch
 # --locked, which checks each crate against the commit's Cargo.lock; the
@@ -49,8 +57,25 @@ RUN cd rust \
  && cargo fetch --locked \
  && cargo fetch --locked --manifest-path sglang-radix-tree/Cargo.toml \
  && CARGO_NET_OFFLINE=true SGLANG_CACHE_DIR=/tmp/rust-build python3 /tmp/rust-image/build_rust_extensions.py \
- && python3 /tmp/rust-image/check_offline.py \
- && rm -rf /tmp/rust-build /tmp/rust-image /tmp/cargo-home /opt/rust-1.92.0
+ && python3 /tmp/rust-image/check_offline.py
+# sgl-model-gateway 0.3.2 (see the header). Built from the archive's tree, not
+# from this commit's, so the commit keeps no copy of the deleted crate.
+ARG GATEWAY_COMMIT=b947a615f62bbb31e3b5e5165674930eef0cef33
+ARG GATEWAY_SHA256=e90f9af9244d17dec92944c2054eeecdd71853ff6d02386f91c180b55910623b
+RUN curl -fsSL -o /tmp/gateway.tgz "https://codeload.github.com/sonle5/sglang/tar.gz/${GATEWAY_COMMIT}" \
+ && echo "${GATEWAY_SHA256}  /tmp/gateway.tgz" | sha256sum -c - \
+ && mkdir /tmp/gateway && tar -xzf /tmp/gateway.tgz -C /tmp/gateway --strip-components=1 "sglang-${GATEWAY_COMMIT}/sgl-model-gateway" \
+ && cp /tmp/rust-image/sgl-model-gateway-0.3.2.Cargo.lock /tmp/gateway/sgl-model-gateway/Cargo.lock \
+ && cd /tmp/gateway/sgl-model-gateway/bindings/python \
+ && export PATH=/opt/rust-1.92.0/bin:$PATH CARGO_HOME=/tmp/cargo-home RUSTUP_TOOLCHAIN=1.92.0 \
+ && python3 -m pip install --no-cache-dir "maturin==1.13.3" \
+ && cargo fetch --locked --manifest-path Cargo.toml \
+ && ulimit -n 65536 \
+ && CARGO_NET_OFFLINE=true maturin build --release --locked --features vendored-openssl --out dist \
+ && python3 -m pip install --no-deps --no-cache-dir dist/sglang_router-0.3.2-*.whl \
+ && python3 -m pip uninstall -y maturin \
+ && cd / && python3 -m sglang_router.launch_router --help | grep -q -- --connect-timeout-secs \
+ && rm -rf /tmp/gateway /tmp/gateway.tgz /tmp/rust-build /tmp/rust-image /tmp/cargo-home /opt/rust-1.92.0
 # A boot never builds a Rust extension; a missing one fails instead.
 ENV SGLANG_RUST_BUILD_MODE=never
 COPY compiler_adapter /tmp/compiler_adapter
