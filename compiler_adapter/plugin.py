@@ -32,6 +32,7 @@ from .relay import (
 )
 from .routes import _mount_route
 from .topology import (
+    check_world,
     dp_leader_rank,
     engine_topology,
     global_dp_size,
@@ -99,6 +100,7 @@ def install() -> None:
         if leader_count < 1:
             raise RuntimeError("global dp_size must be positive for engine control")
         leader_rank = dp_leader_rank(parallel)
+        check_world(parallel, rank, dist.get_world_size(group=group))
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
 
