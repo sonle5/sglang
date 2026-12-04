@@ -141,6 +141,26 @@ def test_a_capture_that_never_calls_the_forward_is_recorded_inactive(banked, cap
     assert "banked candidate active" not in capsys.readouterr().err
 
 
+def test_a_changed_file_is_refused_before_the_capture(banked, monkeypatch, capsys):
+    # Ported from nexus-compiler tests/test_banked_candidate.py (deleted in
+    # #535): a file that no longer matches its sha256 is neither served nor
+    # recorded, and the capture never runs.
+    monkeypatch.setenv(
+        constants.BANKED_ENV,
+        json.dumps({"path": str(FORWARD), "sha256": "0" * 64, "record_dir": str(banked)}),
+    )
+    model = _Model()
+    stock = model.forward
+    with pytest.raises(RuntimeError, match=f"is {SHA}, not 0000"):
+        forward._around_init_all_cuda_graphs(
+            lambda scheduler: pytest.fail("captured"), _scheduler(model)
+        )
+    assert model.forward == stock
+    assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+    assert not banked.exists()
+    assert "banked candidate active" not in capsys.readouterr().err
+
+
 def _install(monkeypatch, env: dict) -> dict:
     """``plugin.install()`` under ``env``; the hooks it registered."""
     registered = {}
