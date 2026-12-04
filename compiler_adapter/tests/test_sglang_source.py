@@ -109,7 +109,8 @@ def test_every_compat_import_resolves_in_the_fork(module, name):
 USED = [
     # The swap path: the route pauses, sends and continues through the
     # tokenizer manager; the hook waits for the launched forward; the
-    # paused loop keeps publishing progress through the hooked recorder.
+    # paused loop keeps publishing progress from its per-pass iteration
+    # counter while SGLang's own pause_state says paused.
     (
         "sglang.srt.managers.tokenizer_control_mixin",
         "TokenizerControlMixin.collective_rpc",
@@ -117,9 +118,10 @@ USED = [
     ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.pause_generation"),
     ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.continue_generation"),
     ("sglang.srt.managers.scheduler", "Scheduler.wait_for_launched_forward"),
+    ("sglang.srt.managers.scheduler", "Scheduler.increment_scheduler_iterations"),
     (
-        "sglang.srt.managers.scheduler",
-        "Scheduler._record_scheduler_state_for_paused_engine",
+        "sglang.srt.managers.scheduler_components.pause_state",
+        "PauseState.paused",
     ),
     (
         "sglang.srt.model_executor.model_runner_components.cuda_graph_setup",

@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -306,6 +307,7 @@ class _TokenizerManager:
         self.reply = types.SimpleNamespace(success=True, message="")
         self.rpc_error = None
         self.status = "reloaded"
+        self.record_extra = {}
         self.forward_ct = 0
         self._progress()
 
@@ -347,6 +349,7 @@ class _TokenizerManager:
                         "status": self.status,
                         "modules": ["m"],
                         "adopted": ["m"],
+                        **self.record_extra,
                     }
                 )
             )
@@ -471,6 +474,38 @@ def test_a_failed_merged_reply_is_409_and_resumes(engine):
     assert manager.kinds() == ["pause", "rpc", "continue"]
 
 
+def test_a_swap_stage_failure_is_undone_so_it_is_409_and_resumes(engine):
+    # hot_reload undoes a failed swap on every rank before it raises, so a
+    # rank group that failed after prepare still leaves the previous
+    # forward serving: the candidate's 409, and generation continues.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="swap failed")
+    manager.status = "swap failed"
+    manager.record_extra = {"ranks_failed": {"0": "boom"}}
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == 409
+    assert body["safe_to_resume"] is True and "untrusted" not in body
+    assert body["error"] == "rank group failed: rank 0: boom"
+    assert body["resumed"] is True
+    assert manager.kinds() == ["pause", "rpc", "continue"]
+
+
+def test_a_swap_failure_whose_undo_left_torch_state_stays_paused(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="swap failed")
+    manager.status = "swap failed"
+    manager.record_extra = {
+        "ranks_failed": {"0": "boom"},
+        "process_state_left": ["parameter layout: 1 moved (w)"],
+    }
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["safe_to_resume"] is False and body["untrusted"] is True
+    assert manager.kinds() == ["pause", "rpc"]
+
+
 @pytest.mark.parametrize(
     "failure", [RuntimeError("socket gone"), asyncio.TimeoutError()]
 )
@@ -500,6 +535,32 @@ def test_a_refusal_before_the_swap_is_409_and_safe_to_resume(engine, monkeypatch
     assert answer.json()["safe_to_resume"] is True
     assert "untrusted" not in answer.json()
     assert engine.tokenizer_manager.kinds() == ["pause", "continue"]
+
+
+def test_the_sleeping_polls_run_off_the_event_loop(engine, monkeypatch):
+    # verify_quiesced and await_prepared sleep for seconds; on the loop
+    # they would stall every request this tokenizer worker serves.
+    threads = {}
+    manager = engine.tokenizer_manager
+    pause = manager.pause_generation
+
+    async def on_loop(request):
+        threads["loop"] = threading.get_ident()
+        await pause(request)
+
+    def poll(name, result):
+        def run(*args):
+            threads[name] = threading.get_ident()
+            return result
+
+        return run
+
+    manager.pause_generation = on_loop
+    monkeypatch.setattr(routes, "verify_quiesced", poll("quiesce", {}))
+    monkeypatch.setattr(routes, "await_prepared", poll("prepare", {}))
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    assert answer.status_code == 200, answer.json()
+    assert threads["loop"] not in (threads["quiesce"], threads["prepare"])
 
 
 @pytest.mark.parametrize(

@@ -46,9 +46,9 @@ RPC_METHOD = "nexusprof_hot_reload"
 # How the route pauses generation around a swap: SGLang's own
 # pause_generation, which every tokenizer worker routes and every DP leader
 # receives through SGLang's control plane. in_place holds running requests
-# where they are and resumes them on the new forward; the paused loop still
-# calls _record_scheduler_state_for_paused_engine, which the progress
-# writer hooks, so quiesce and prepare evidence keeps flowing.
+# where they are and resumes them on the new forward; every paused loop
+# still calls increment_scheduler_iterations, which the progress writer
+# hooks, so quiesce and prepare evidence keeps flowing.
 SWAP_PAUSE_MODE = "in_place"
 
 

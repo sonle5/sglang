@@ -159,15 +159,19 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                 # Paused is SGLang's word; this checks it from the files
                 # the ranks write, at no collective's cost. A rank still
                 # moving its counter would enter its next DP collective
-                # beside the swap, which is what wedged r22.
-                response["quiesced"] = verify_quiesced(output_dir, range(ranks))
+                # beside the swap, which is what wedged r22. Both polls
+                # sleep, so they run off the event loop that also serves
+                # this worker's generation traffic.
+                response["quiesced"] = await asyncio.to_thread(
+                    verify_quiesced, output_dir, range(ranks)
+                )
                 # Phase one of the swap. The commit below is a real
                 # collective -- it rebuilds graphs on every rank -- so no
                 # rank may receive it until every rank has said it is
                 # ready for one. A missing ack refuses before anything is
                 # sent, leaving every rank outside the collective.
-                response["prepared"] = await_prepared(
-                    output_dir, range(ranks), attempt
+                response["prepared"] = await asyncio.to_thread(
+                    await_prepared, output_dir, range(ranks), attempt
                 )
                 # Taken before the send, because the gate below asks
                 # whether each rank moved *past* where it was when the
@@ -219,20 +223,13 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                         f"rank {rank}: {reason}"
                         for rank, reason in sorted(refused.items())
                     )
-                    # Only a prepare-stage failure happened before the
-                    # collective swap; any later failure leaves a baseline
-                    # nobody can name.
-                    if (
-                        reply is not None
-                        and not missing
-                        and all(
-                            str(record.get("status", "")).startswith("prepare ")
-                            for record in records
-                            if record.get("ranks_failed")
-                        )
-                    ):
-                        response["safe_to_resume"] = True
-                        safe_to_resume = True
+                    # A prepare or swap failure is undone on every rank
+                    # before hot_reload raises, so with a reply the previous
+                    # forward serves and generation resumes -- unless the
+                    # undo left torch state behind (below). A recapture
+                    # failure stops the engine itself. Without a reply,
+                    # safe_to_resume is already False.
+                    response["safe_to_resume"] = safe_to_resume
                 if reply is not None:
                     # SGLang merged every rank's answer: success only if
                     # none failed, and the distinct failures joined.

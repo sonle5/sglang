@@ -89,22 +89,26 @@ def install_forward_progress_writer(
 
         scheduler.on_idle = on_idle
 
-    # The route pauses in_place, so during a swap event_loop_normal/
-    # event_loop_overlap take the ``_engine_paused`` branch and skip both
-    # run_batch and on_idle. That branch calls this method on every pass,
-    # so instrumenting it is what keeps the progress files -- and so the
-    # quiesce check, the prepare ack and the watchdog -- live while paused.
-    paused_hook = getattr(scheduler, "_record_scheduler_state_for_paused_engine", None)
-    if paused_hook is not None:
+    # The route pauses in_place. A paused loop runs no batch, and whether it
+    # still reaches on_idle() depends on the loop: the PP disaggregation
+    # loops skip it while their queues hold requests, which an in_place
+    # pause keeps. Every SGLang scheduler loop calls
+    # increment_scheduler_iterations() once per pass, paused or not, so
+    # write from there while SGLang's own pause_state says paused; that
+    # keeps the quiesce check, the prepare ack and the watchdog live in
+    # every loop, at no cost while generation runs.
+    iteration_hook = getattr(scheduler, "increment_scheduler_iterations", None)
+    if iteration_hook is not None:
 
-        @functools.wraps(paused_hook)
-        def record_paused(*args, **kwargs):
+        @functools.wraps(iteration_hook)
+        def increment_scheduler_iterations(*args, **kwargs):
             try:
-                return paused_hook(*args, **kwargs)
+                return iteration_hook(*args, **kwargs)
             finally:
-                write_progress()
+                if scheduler.pause_state.paused:
+                    write_progress()
 
-        scheduler._record_scheduler_state_for_paused_engine = record_paused
+        scheduler.increment_scheduler_iterations = increment_scheduler_iterations
     setattr(scheduler, _PROGRESS_WRITER_FLAG, True)
 
 

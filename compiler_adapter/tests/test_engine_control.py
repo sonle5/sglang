@@ -752,6 +752,37 @@ def test_prepare_commits_only_when_every_rank_acked(tmp_path):
     )
 
 
+def test_a_paused_loop_acks_from_its_iteration_counter(tmp_path):
+    """A paused PP disaggregation loop runs no batch and, while its queues
+    hold the requests an in_place pause keeps, never reaches on_idle(). It
+    still counts each pass through increment_scheduler_iterations(), so the
+    ack comes from there, and only while SGLang's own pause_state says
+    paused."""
+    passes = []
+    scheduler = SimpleNamespace(
+        forward_ct=7,
+        is_fully_idle=lambda: False,
+        increment_scheduler_iterations=lambda: passes.append(True),
+        pause_state=SimpleNamespace(paused=False),
+    )
+    progress.install_forward_progress_writer(
+        scheduler, output_dir=tmp_path, rank=3, pid=1
+    )
+    progress.request_prepare(tmp_path, "op-1")
+    record = tmp_path / "progress" / "rank-3.json"
+
+    scheduler.increment_scheduler_iterations()
+    assert passes == [True] and not record.exists()
+
+    scheduler.pause_state.paused = True
+    scheduler.increment_scheduler_iterations()
+    assert len(passes) == 2
+    assert json.loads(record.read_text())["forward_ct"] == 7
+    assert progress.await_prepared(
+        tmp_path, [3], "op-1", timeout_seconds=0, sleep=lambda _: None
+    ) == {"op": "op-1", "prepared": [3]}
+
+
 class Attention:
     def __init__(self):
         self.alt_streams = None
