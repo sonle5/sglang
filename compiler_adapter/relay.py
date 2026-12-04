@@ -1,35 +1,31 @@
-"""Several tokenizer workers: the owner election and the relay to it."""
+"""Several tokenizer workers: loading the plugin in each, and the shared
+file evidence the route reads.
+
+Every worker mounts the real route. SGLang's own control plane carries the
+pause, the swap and the continue from whichever worker FastAPI picked, so
+no worker is elected and none relays to another.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import importlib
 import json
 import os
 import sys
-import tempfile
-import threading
 import time
 from pathlib import Path
 
-from . import compat
-from .channel import _RpcWorker, read_forward_progress
+from .channel import read_forward_progress
 from .constants import (
     _DEFAULT_HTTP_APP_PATH,
     _TOKENIZER_WORKER_INIT_TARGET,
     HTTP_APP_PATH,
     HTTP_APP_PATH_ENV,
-    OWNER_SCHEMA,
     PROGRESS_GATE_TIMEOUT_S,
-    RELAY_POLL_SLICE_S,
-    RELAY_RECEIVE_MARGIN_S,
-    RELAY_SEND_TIMEOUT_S,
     REPLY_TIMEOUT_S,
-    ROUTE,
 )
 from .errors import ControlDeliveryError, Refused
-from .records import _write_record
 
 
 def route_multi_tokenizer_workers_through_the_plugin_loader() -> str:
@@ -87,7 +83,7 @@ def resolve_tokenizer_worker_target() -> str | None:
     ``sglang.srt.server_args`` from here would drag in the quantization
     stack, which calls ``torch.cuda.get_device_properties(0)`` at import
     time and raises without a GPU -- so a CPU-side caller asking whether
-    the election is available would crash instead of being answered. By
+    the route can be mounted would crash instead of being answered. By
     the time the engine installs its hooks both modules are loaded.
     """
     server_args = sys.modules.get("sglang.srt.server_args")
@@ -112,75 +108,6 @@ def resolve_tokenizer_worker_target() -> str | None:
     if getattr(module, attribute, None) is None:
         return None
     return _TOKENIZER_WORKER_INIT_TARGET
-
-
-def _elect_owner(output_dir: Path, endpoint: str) -> int | None:
-    """Claim the right to bind the scheduler RPC channel, or return ``None``.
-
-    A ZMQ endpoint has exactly one binder, and with attention-DP the engine
-    makes that endpoint TCP, so a second binder is refused outright. The
-    election is the ``flock`` on this file: the worker that holds it binds,
-    and it holds it for as long as the process lives. If that worker dies the
-    kernel drops the lock, so the next worker to ask becomes the owner --
-    which is what makes the election survive a worker restart.
-    """
-    import fcntl
-
-    path = output_dir / "control" / "owner.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(descriptor)
-        return None
-    # Leaked on purpose: closing the descriptor releases the election.
-    _write_record(
-        output_dir / "control" / "owner.json",
-        {
-            "schema_version": OWNER_SCHEMA,
-            "pid": os.getpid(),
-            "relay_endpoint": endpoint,
-            "rpc_endpoint": None,
-        },
-    )
-    return descriptor
-
-
-def relay_receive_timeout_s() -> float:
-    """How long a relayed request waits for the owner's answer."""
-    return REPLY_TIMEOUT_S + RELAY_RECEIVE_MARGIN_S
-
-
-def owner_is_alive(output_dir: Path) -> bool:
-    """Is some process still holding the election?
-
-    The lock is the liveness signal: the kernel drops a ``flock`` when the
-    holder dies, however it died, so a free lock means no owner. Taking it
-    briefly here is safe because the owner holds it for its whole life.
-    """
-    import fcntl
-
-    path = output_dir / "control" / "owner.lock"
-    try:
-        descriptor = os.open(path, os.O_RDWR)
-    except OSError:
-        return False
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        return False
-    finally:
-        os.close(descriptor)
-
-
-def _rpc_replies(reply, expected: int) -> list:
-    if expected == 1:
-        return [reply]
-    return reply if isinstance(reply, list) else [reply]
 
 
 def _rank_processes_gone(output_dir: Path, ranks) -> list[int]:
@@ -233,50 +160,10 @@ def _no_reply_error(output_dir: Path, ranks, waited_s: float) -> str:
     return f"{waited} (of a {REPLY_TIMEOUT_S:.0f} s bound)"
 
 
-async def _sample_request_gauges(
-    *,
-    output_dir: Path,
-    ranks: int,
-) -> tuple[dict, list[str]]:
-    """The gauges, read from the records the step loops write.
-
-    Asked for over ``GAUGE_RPC_METHOD`` this was the r22 hazard in its
-    purest form: a collective issued during drain, i.e. deliberately while
-    requests are still running, so a peer being mid-forward is not a race
-    but the expected state. The step loop already publishes the gauges in
-    its progress record, so draining is now a file read.
-    """
-    problems: list[str] = []
-    records = {}
-    for rank in range(ranks):
-        path = output_dir / "progress" / f"rank-{rank}.json"
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, ValueError) as error:
-            problems.append(f"gauge rank {rank} left no readable record: {error}")
-            continue
-        if record.get("rank") != rank or not isinstance(record.get("drained"), bool):
-            detail = record.get("gauges_error")
-            problems.append(
-                f"gauge rank {rank} left no usable gauges"
-                + (f": {detail}" if detail else "")
-            )
-            continue
-        records[rank] = record
-    if len(records) != ranks:
-        problems.append(f"expected {ranks} gauge records, found {len(records)}")
-    return {
-        "records": [records[rank] for rank in sorted(records)],
-    }, problems
-
-
 async def _gate_on_forward_progress(
-    worker: _RpcWorker,
-    outstanding: list[str],
     *,
     output_dir: Path,
     ranks: int,
-    control_fanout: int,
     baseline: dict,
     acknowledged_after_ns: int | None = None,
     timeout_seconds: float = PROGRESS_GATE_TIMEOUT_S,
@@ -297,8 +184,6 @@ async def _gate_on_forward_progress(
     stops changing and the gate refuses it. The acknowledgment and rank
     timestamps must share the host's ``CLOCK_MONOTONIC`` domain.
     """
-    import asyncio
-
     deadline = time.monotonic() + timeout_seconds
     started = time.monotonic()
     problems: list[str] = []
@@ -350,37 +235,7 @@ async def _gate_on_forward_progress(
         await asyncio.sleep(0.5)
 
 
-async def _wait_for_scheduler_drain(
-    *,
-    output_dir: Path,
-    ranks: int,
-    timeout_seconds: float,
-) -> dict:
-    import asyncio
-
-    deadline = time.monotonic() + timeout_seconds
-    while True:
-        last, problems = await _sample_request_gauges(
-            output_dir=output_dir,
-            ranks=ranks,
-        )
-        undrained = [
-            record for record in last["records"] if record.get("drained") is not True
-        ]
-        if not problems and not undrained:
-            return last
-        if time.monotonic() >= deadline:
-            detail = problems or [
-                f"rank {record['rank']} gauges are not drained" for record in undrained
-            ]
-            raise TimeoutError(
-                "scheduler request drain did not reach zero: " + "; ".join(detail)
-            )
-        await asyncio.sleep(0.25)
-
-
 async def _acquire_file_lock(path: Path, timeout_seconds: float):
-    import asyncio
     import fcntl
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -409,230 +264,3 @@ def _release_file_lock(descriptor: int) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
         os.close(descriptor)
-
-
-def _relay_endpoint(output_dir: Path) -> str:
-    """Where non-owner workers hand their request body to the owner."""
-    path = output_dir / "control" / "relay.sock"
-    # A unix socket path is capped near 104 bytes, so a deep evidence
-    # directory would make the bind fail. Fall back to a short name both
-    # the owner and the relays derive the same way.
-    if len(str(path)) > 100:
-        path = (
-            Path(tempfile.gettempdir())
-            / f"npc-relay-{_instance_scope(output_dir)}.sock"
-        )
-    return f"ipc://{path}"
-
-
-def _instance_scope(output_dir: Path) -> str:
-    """A name unique to one engine instance.
-
-    The evidence directory is per engine, so two engines on one machine get two
-    scopes and never elect a shared owner, even when the fallback puts the
-    relay socket in a directory they both can write.
-    """
-    return hashlib.sha256(str(output_dir.resolve()).encode()).hexdigest()[:16]
-
-
-def _mount_relay_route(app, output_dir: Path, endpoint: str) -> None:
-    """Mount ``ROUTE`` on a worker that lost the election.
-
-    This worker never binds the scheduler channel. It forwards the request
-    body to the owner and returns the owner's own answer, so a reload is
-    identical whichever worker FastAPI picked. If the owner is gone the relay
-    says so by name instead of hanging: ``REQ`` would queue the message
-    forever against a dead peer, so the send and the receive are both
-    bounded, and a half-open socket is discarded rather than retried.
-    """
-    Body, ORJSONResponse = compat.fastapi()
-
-    async def forward(body: dict) -> tuple[dict, int]:
-        return await asyncio.get_running_loop().run_in_executor(
-            None, relay_to_owner, endpoint, body, output_dir
-        )
-
-    compat.require_admin(ROUTE)
-
-    @app.post(ROUTE)
-    async def nexusprof_hot_reload_relay(body: dict = Body(...)):
-        answer, status = await forward(body)
-        return ORJSONResponse(answer, status_code=status)
-
-
-def relay_to_owner(
-    endpoint: str,
-    body: dict,
-    output_dir: Path,
-) -> tuple[dict, int]:
-    """Hand one control request to the owner and return its own answer.
-
-    Liveness comes from the election lock, never from a timeout. A silent
-    owner that still holds the lock is working -- a swap can legitimately
-    take minutes -- so the relay keeps waiting as long as the lock is held,
-    up to the owner's own ``REPLY_TIMEOUT_S`` plus a margin. Giving up first
-    would report a slow-but-successful swap as a failure and make the broker
-    blame a good digest and cold-reboot a healthy engine.
-
-    Two details make that safe rather than a hang. ``zmq.IMMEDIATE`` keeps a
-    ``REQ`` from quietly queueing the request against an endpoint nobody is
-    bound to -- without it the send returns at once and only the receive
-    waits, so an absent owner would cost the full receive bound before
-    anyone checked the lock. And the receive is polled in short slices, with
-    the lock re-checked on each one, so an owner that dies mid-request is
-    noticed in about a slice instead of at the deadline. The socket is
-    discarded either way, so a half-open connection is never reused.
-    """
-    zmq = compat.zmq()
-
-    if not owner_is_alive(output_dir):
-        return _no_owner(endpoint), 503
-    context = zmq.Context(1)
-    socket = context.socket(zmq.REQ)
-    socket.setsockopt(zmq.LINGER, 0)
-    socket.setsockopt(zmq.IMMEDIATE, 1)
-    socket.setsockopt(zmq.SNDTIMEO, int(RELAY_SEND_TIMEOUT_S * 1000))
-    socket.setsockopt(zmq.RCVTIMEO, int(RELAY_POLL_SLICE_S * 1000))
-    try:
-        socket.connect(endpoint)
-        socket.send_json(body)
-        answer = _await_owner(socket, endpoint, output_dir)
-    except zmq.Again:
-        return _no_owner(endpoint), 503
-    except _OwnerExited as error:
-        return {
-            "error": f"engine_control_owner_exited: {error}",
-            "relayed_by": os.getpid(),
-        }, 503
-    except _OwnerSilent as error:
-        return {
-            "error": f"engine_control_owner_silent: {error}",
-            "relayed_by": os.getpid(),
-        }, 504
-    except zmq.ZMQError as error:
-        return {
-            "error": f"engine_control_owner_unreachable: {endpoint}: {error}",
-            "relayed_by": os.getpid(),
-        }, 503
-    finally:
-        socket.close(linger=0)
-        context.term()
-    status = int(answer.pop("_status", 500))
-    answer["relayed_by"] = os.getpid()
-    return answer, status
-
-
-class _OwnerSilent(RuntimeError):
-    """The owner held the election for the whole deadline without answering."""
-
-
-class _OwnerExited(RuntimeError):
-    """The owner held the election when the request was sent, then let go.
-
-    Not the same event as "no owner": the request reached a live owner and
-    the relay waited on it, so saying nobody held the election hides how
-    long the owner was busy before it went (ona v6 boot 1, 2026-11-11).
-    """
-
-
-def _no_owner(endpoint: str) -> dict:
-    return {
-        "error": "engine_control_owner_unreachable: nobody holds the "
-        f"engine-control election for {endpoint}",
-        "relayed_by": os.getpid(),
-    }
-
-
-def _await_owner(socket, endpoint: str, output_dir: Path) -> dict:
-    """Wait for the owner's answer, re-checking the election as we go."""
-    zmq = compat.zmq()
-
-    deadline = time.monotonic() + relay_receive_timeout_s()
-    started = time.monotonic()
-    while True:
-        try:
-            return socket.recv_json()
-        except zmq.Again:
-            pass
-        if not owner_is_alive(output_dir):
-            raise _OwnerExited(
-                f"the owner held the election for {endpoint} when the "
-                f"request was sent and exited after "
-                f"{time.monotonic() - started:.0f} s without answering"
-            )
-        if time.monotonic() >= deadline:
-            raise _OwnerSilent(
-                "the owner still holds the election but did not answer "
-                f"within {relay_receive_timeout_s():.0f} s"
-            )
-
-
-def _serve_relayed_requests(serve, output_dir: Path, endpoint: str, loop):
-    """Answer other workers' relayed control requests, in the owner.
-
-    The relay terminates here: a relayed body runs through the same ``serve``
-    that the owner's own route runs, under the same lock, so a rank is never
-    asked twice for one request.
-
-    The socket is a ``REP`` on its own thread, but the coroutine is submitted
-    to the owner's *own* event loop. ``serve`` closes over an
-    ``asyncio.Lock`` and the ``outstanding`` list, and an asyncio lock is
-    bound to the loop that created it: running a relayed body on a second
-    loop would either deadlock against the owner's own route or raise
-    ``RuntimeError`` for a future attached to a different loop. One loop
-    keeps the mutual exclusion real.
-    """
-    zmq = compat.zmq()
-
-    context = zmq.Context(1)
-    socket = context.socket(zmq.REP)
-    socket.setsockopt(zmq.LINGER, 0)
-    socket.setsockopt(zmq.SNDTIMEO, int(RELAY_SEND_TIMEOUT_S * 1000))
-    Path(endpoint.removeprefix("ipc://")).parent.mkdir(parents=True, exist_ok=True)
-    # Bind on the calling thread: a listener that cannot bind must fail the
-    # mount, not die quietly inside a daemon thread and leave every relayed
-    # request answering "owner unreachable".
-    socket.bind(endpoint)
-
-    # A ZMQ socket belongs to one thread, so the listener owns it for its
-    # whole life and a caller stops it with this event rather than by
-    # closing the socket underneath it.
-    stop = threading.Event()
-    socket.setsockopt(zmq.RCVTIMEO, 200)
-
-    def run() -> None:
-        try:
-            while not stop.is_set():
-                try:
-                    body = socket.recv_json()
-                except zmq.Again:
-                    continue
-                except zmq.ZMQError:
-                    return
-                try:
-                    answer, status = asyncio.run_coroutine_threadsafe(
-                        serve(body),
-                        loop,
-                    ).result()
-                except BaseException as error:  # pragma: no cover
-                    answer, status = {"error": repr(error)}, 500
-                answer["_status"] = status
-                try:
-                    socket.send_json(answer)
-                except zmq.ZMQError:
-                    # The relaying worker gave up; take the next one.
-                    pass
-        finally:
-            socket.close(linger=0)
-            context.term()
-
-    thread = threading.Thread(
-        target=run, name="nexusprof-engine-control-relay", daemon=True
-    )
-    thread.start()
-
-    def shutdown() -> None:
-        stop.set()
-        thread.join(5.0)
-
-    return shutdown

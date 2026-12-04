@@ -89,12 +89,11 @@ def install_forward_progress_writer(
 
         scheduler.on_idle = on_idle
 
-    # Under in_place or retract, event_loop_normal/event_loop_overlap take
-    # the ``_engine_paused`` branch and skip both run_batch and on_idle.
-    # Image bc9c6e337f99 still calls this method there, so instrumenting it
-    # keeps the file channel live. The route only selects abort today, but
-    # this closes the silent no-writer hole if a future tree needs a pause
-    # mode that dispatches into that branch.
+    # The route pauses in_place, so during a swap event_loop_normal/
+    # event_loop_overlap take the ``_engine_paused`` branch and skip both
+    # run_batch and on_idle. That branch calls this method on every pass,
+    # so instrumenting it is what keeps the progress files -- and so the
+    # quiesce check, the prepare ack and the watchdog -- live while paused.
     paused_hook = getattr(scheduler, "_record_scheduler_state_for_paused_engine", None)
     if paused_hook is not None:
 
@@ -253,37 +252,24 @@ def verify_quiesced(
     """Refuse a collective control RPC unless every rank has stopped.
 
     Checked from the progress files, so this costs no collective of its
-    own. Two reads, not one: ``is_fully_idle`` can be true between two
-    steps of a batch that is still arriving, and a rank whose counter is
-    still moving will enter its next DP collective -- which is exactly the
-    peer state that turned r22's probe into a deadlock.
+    own. Two reads, ``settle_seconds`` apart: a rank whose counter is still
+    moving will enter its next DP collective -- which is exactly the peer
+    state that turned r22's probe into a deadlock. Idle is not required:
+    under SGLang's in_place pause a stopped rank keeps its batch, so
+    ``is_fully_idle`` is False while the counter stands still.
 
     Raises :class:`ControlRefusal`, naming the rank. Nothing has been sent,
     so the route answers 409, resumes generation, and keeps the engine.
     """
     ranks = tuple(ranks)
-    first, idle = _quiesce_read(output_dir, ranks)
-    stepping = [rank for rank in ranks if not idle.get(rank, False)]
-    if stepping:
-        raise ControlRefusal(
-            f"rank {stepping[0]} is still stepping (ranks {stepping} are "
-            "not idle), so a collective control RPC would reach a rank "
-            "that is inside a DP collective; generation must be paused "
-            "and drained first"
-        )
+    first, _ = _quiesce_read(output_dir, ranks)
     sleep(settle_seconds)
-    second, idle = _quiesce_read(output_dir, ranks)
+    second, _ = _quiesce_read(output_dir, ranks)
     moved = [rank for rank in ranks if first.get(rank) != second.get(rank)]
     if moved:
         raise ControlRefusal(
             f"rank {moved[0]} advanced its forward counter while quiescing "
             f"(ranks {moved} moved), so the engine is still stepping"
-        )
-    stepping = [rank for rank in ranks if not idle.get(rank, False)]
-    if stepping:
-        raise ControlRefusal(
-            f"rank {stepping[0]} is still stepping (ranks {stepping} are "
-            "not idle) on the second read"
         )
     return second
 

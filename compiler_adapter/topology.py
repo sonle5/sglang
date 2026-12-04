@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from .constants import _PUBLISHING_PAUSE_MODES, ATTENTION_DP_TOPOLOGY
-from .errors import ControlRefusal
+from .constants import ATTENTION_DP_TOPOLOGY
 from .graphs import _draft_runners
 
 
@@ -74,40 +73,5 @@ def engine_topology(scheduler, parallel, *, tokenizer_workers: int) -> dict:
         "speculative": not scheduler.spec_algorithm.is_none(),
         "draft_runners": len(_draft_runners(scheduler)),
         "dp_attention_local_control_broadcast": local_control,
-        "control_rpc_fanout": (
-            getattr(parallel, "attn_dp_size", 1) if a2 and local_control else 1
-        ),
     }
 
-
-def _control_rpc_fanout(parallel) -> int:
-    """RPC roots needed to make SGLang's own broadcast reach every rank."""
-    if not attention_dp_enabled(parallel):
-        return 1
-    if getattr(parallel, "enable_dp_attention_local_control_broadcast", False):
-        return getattr(parallel, "attn_dp_size", 1)
-    return 1
-
-
-def _require_collective_swap_pause_mode(mode: str) -> str:
-    """Refuse a pause mode that would stop the scheduler publishing.
-
-    In image bc9c6e337f99, ``TokenizerManager.pause_generation`` dispatches
-    to schedulers only when ``mode != "abort"``. ``abort`` leaves the loop
-    reaching the hooked ``on_idle``; ``in_place`` and ``retract`` take
-    ``Scheduler.event_loop_*``'s ``_engine_paused`` branch, which skips
-    both ``run_batch`` and ``on_idle``. The plugin also hooks that branch's
-    ``_record_scheduler_state_for_paused_engine`` method where the tree has
-    one, but the route itself deliberately stays on the mode verified to
-    publish on every supported tree.
-    """
-    if mode not in _PUBLISHING_PAUSE_MODES:
-        raise ControlRefusal(
-            f"collective swap under pause mode {mode!r} is refused: in "
-            "image bc9c6e337f99 that mode takes Scheduler._engine_paused, "
-            "which skips run_batch and on_idle; only "
-            f"modes {sorted(_PUBLISHING_PAUSE_MODES)!r} are verified to "
-            "keep the "
-            "forward-progress writer running"
-        )
-    return mode

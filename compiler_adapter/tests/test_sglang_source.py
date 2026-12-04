@@ -107,9 +107,20 @@ def test_every_compat_import_resolves_in_the_fork(module, name):
 
 # The attributes the adapter reads off the modules compat returns.
 USED = [
-    ("sglang.srt.managers.io_struct", "_USE_PICKLE_IPC"),
-    ("sglang.srt.managers.io_struct", "msgpack_encode"),
-    ("sglang.srt.managers.io_struct", "msgpack_decode"),
+    # The swap path: the route pauses, sends and continues through the
+    # tokenizer manager; the hook waits for the launched forward; the
+    # paused loop keeps publishing progress through the hooked recorder.
+    (
+        "sglang.srt.managers.tokenizer_control_mixin",
+        "TokenizerControlMixin.collective_rpc",
+    ),
+    ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.pause_generation"),
+    ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.continue_generation"),
+    ("sglang.srt.managers.scheduler", "Scheduler.wait_for_launched_forward"),
+    (
+        "sglang.srt.managers.scheduler",
+        "Scheduler._record_scheduler_state_for_paused_engine",
+    ),
     (
         "sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
         "drop_elastic_cuda_graph_state",
@@ -136,6 +147,7 @@ def test_every_attribute_the_adapter_reads_resolves(module, qualname):
 HOOK_TARGETS = [
     constants._INIT_ALL_CUDA_GRAPHS_TARGET,
     constants._SCHEDULER_INIT_TARGET,
+    constants._HANDLE_RPC_TARGET,
     constants._HTTP_SETUP_TARGET,
     constants._TOKENIZER_WORKER_INIT_TARGET,
     step_plugin._STEP_TARGET,

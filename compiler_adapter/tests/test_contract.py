@@ -8,7 +8,9 @@ Ported from sonle5/nexus-compiler ``tests/test_adapter_contract.py``,
 stay there against nexus-compiler's in-repo copy.
 """
 
+import asyncio
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -19,7 +21,6 @@ from compiler_adapter import (
     constants,
     forward,
     plugin,
-    relay,
     request,
     routes,
     step_plugin,
@@ -175,6 +176,36 @@ def test_install_without_either_variable_installs_nothing(monkeypatch):
     assert _install(monkeypatch, {}) == {}
 
 
+def test_engine_control_hooks_the_scheduler_rpc_handler(monkeypatch, tmp_path):
+    # The swap is answered from SGLang's own handle_rpc_request, so the
+    # route needs no channel of its own; no worker class is loaded here,
+    # so its init hook is skipped.
+    monkeypatch.delitem(sys.modules, "sglang.srt.server_args", raising=False)
+    assert _install(monkeypatch, {constants.OUTPUT_DIR_ENV: str(tmp_path)}) == {
+        constants._SCHEDULER_INIT_TARGET: "after",
+        constants._HANDLE_RPC_TARGET: "around",
+        constants._HTTP_SETUP_TARGET: "before",
+    }
+
+
+@pytest.mark.parametrize("variable", [constants.OUTPUT_DIR_ENV, constants.BANKED_ENV])
+def test_install_turns_bytecode_writing_off(monkeypatch, tmp_path, variable):
+    # A rewritten forward must not be shadowed by a .pyc written beside it.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    _install(monkeypatch, {variable: str(tmp_path) if variable == constants.OUTPUT_DIR_ENV else "{}"})
+    assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert sys.dont_write_bytecode is True
+
+
+def test_install_without_either_variable_leaves_bytecode_alone(monkeypatch):
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    _install(monkeypatch, {})
+    assert "PYTHONDONTWRITEBYTECODE" not in os.environ
+    assert sys.dont_write_bytecode is False
+
+
 # The step sidecars (ADAPTER.md: <step dir>/sglang-*.jsonl, read by
 # adapter.read_membership).
 
@@ -225,7 +256,7 @@ def test_a_duplicated_row_invalidates_its_step(tmp_path, event):
 
 
 class _Stub:
-    """Stands in for the RPC worker and the watchdog, which need an engine."""
+    """Stands in for the watchdog, which needs an engine."""
 
     def __init__(self, *args, **kwargs):
         pass
@@ -243,6 +274,72 @@ class _Stub:
 ADMIN_FORCE = "admin_force"
 
 
+class _TokenizerManager:
+    """SGLang's ``TokenizerManager``, reduced to the three calls the route
+    makes, with schedulers that answer the way the plugin's hook does:
+    each rank writes its reload record and its next progress record."""
+
+    def __init__(self, output_dir: Path, ranks: int):
+        self.output_dir = output_dir
+        self.ranks = ranks
+        self.calls = []
+        self.reply = types.SimpleNamespace(success=True, message="")
+        self.rpc_error = None
+        self.status = "reloaded"
+        self.forward_ct = 0
+        self._progress()
+
+    def _progress(self):
+        for rank in range(self.ranks):
+            path = self.output_dir / "progress" / f"rank-{rank}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "rank": rank,
+                        "forward_ct": self.forward_ct,
+                        "idle": False,
+                        "monotonic_ns": 0,
+                    }
+                )
+            )
+
+    async def pause_generation(self, request):
+        self.calls.append(("pause", request))
+
+    async def continue_generation(self, request):
+        self.calls.append(("continue", request))
+        self.forward_ct += 1
+        self._progress()
+
+    async def collective_rpc(self, request):
+        self.calls.append(("rpc", request))
+        if self.rpc_error is not None:
+            raise self.rpc_error
+        parameters = request["parameters"]
+        directory = self.output_dir / parameters["job"] / parameters["attempt"]
+        directory.mkdir(parents=True, exist_ok=True)
+        for rank in range(self.ranks):
+            (directory / f"rank-{rank}.json").write_text(
+                json.dumps(
+                    {
+                        "rank": rank,
+                        "status": self.status,
+                        "modules": ["m"],
+                        "adopted": ["m"],
+                    }
+                )
+            )
+        return self.reply
+
+    def kinds(self):
+        return [kind for kind, _ in self.calls]
+
+
+def _mount(app, tmp_path, ranks):
+    routes._mount_route(app, tmp_path, ranks, leaders=ranks)
+
+
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
     """The modules the route imports from SGLang, reduced to what it calls."""
@@ -251,12 +348,7 @@ def engine(tmp_path, monkeypatch):
     from fastapi import FastAPI
 
     levels = {}
-    tokenizer_manager = types.SimpleNamespace(pauses=[])
-
-    async def pause_generation(request):
-        tokenizer_manager.pauses.append(request)
-
-    tokenizer_manager.pause_generation = pause_generation
+    tokenizer_manager = _TokenizerManager(tmp_path, 1)
     modules = {
         "sglang.srt.utils.auth": types.SimpleNamespace(
             AUTH_LEVELS=levels, AuthLevel=types.SimpleNamespace(ADMIN_FORCE=ADMIN_FORCE)
@@ -274,11 +366,15 @@ def engine(tmp_path, monkeypatch):
     }
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
-    monkeypatch.setattr(routes, "_RpcWorker", _Stub)
     monkeypatch.setattr(routes, "_ForwardWatchdog", _Stub)
-    monkeypatch.setattr(routes, "_serve_relayed_requests", lambda *args: None)
+    # The file checks have their own tests; here every rank is stopped and
+    # prepared, so the route goes on to the swap.
+    monkeypatch.setattr(routes, "verify_quiesced", lambda *args: {})
+    monkeypatch.setattr(
+        routes, "await_prepared", lambda output_dir, ranks, op: {"op": op}
+    )
     app = FastAPI()
-    routes._mount_route(app, types.SimpleNamespace(rpc_ipc_name="unused"), tmp_path, 1)
+    _mount(app, tmp_path, 1)
     return types.SimpleNamespace(
         app=app, levels=levels, tokenizer_manager=tokenizer_manager
     )
@@ -297,29 +393,146 @@ def test_the_route_is_declared_admin_only(engine, tmp_path):
     ] == [constants.ROUTE]
 
 
-def test_the_relay_route_is_declared_admin_only(engine, tmp_path):
-    from fastapi import FastAPI
-
-    engine.levels.clear()
-    relay._mount_relay_route(FastAPI(), tmp_path, "ipc://unused")
-    assert engine.levels == {constants.ROUTE: ADMIN_FORCE}
-
-
 def test_a_malformed_body_is_400(engine):
     answer = _post(engine.app, {"job": "../x", "restore": True})
     assert answer.status_code == 400
     assert "plain name" in answer.json()["error"]
+    assert engine.tokenizer_manager.calls == []
+
+
+def test_a_swap_pauses_in_place_sends_one_control_request_and_continues(engine):
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == 200, body
+    manager = engine.tokenizer_manager
+    assert manager.kinds() == ["pause", "rpc", "continue"]
+    assert manager.calls[0][1] == {"mode": "in_place"}
+    rpc = manager.calls[1][1]
+    assert rpc["method"] == constants.RPC_METHOD
+    assert rpc["parameters"] == {
+        "restore": False,
+        "job": "j",
+        "attempt": body["attempt"],
+        "stock_forward": True,
+    }
+    assert manager.calls[2][1] == {"torch_empty_cache": False}
+    assert body["pause"] == {"mode": "in_place"}
+    assert body["resumed"] is True
+    assert body["progress_gate"]["evidence"] == {"0": "forward_progress"}
+    for gone in (
+        "control_fanout",
+        "scheduler_drain",
+        "scheduler_pause",
+        "schedulers_resumed",
+        "tokenizers_resumed",
+    ):
+        assert gone not in body
+
+
+def test_recapture_roles_travel_as_a_json_string(engine):
+    # RpcReqInput.parameters holds scalars only.
+    answer = _post(engine.app, {"job": "j", "stock_forward": True,
+                                "recapture_roles": ["target_decode"]})
+    assert answer.status_code == 200, answer.json()
+    parameters = engine.tokenizer_manager.calls[1][1]["parameters"]
+    assert json.loads(parameters["recapture_roles"]) == ["target_decode"]
+
+
+def test_a_failed_merged_reply_is_409_and_resumes(engine):
+    # SGLang merges every rank's answer; a failure on any rank is the
+    # candidate's, and the undo left the previous forward serving.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="rank 1: boom")
+    manager.status = "swap failed"
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    assert answer.status_code == 409
+    assert answer.json()["message"] == "rank 1: boom"
+    assert answer.json()["resumed"] is True
+    assert manager.kinds() == ["pause", "rpc", "continue"]
+
+
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("socket gone"), asyncio.TimeoutError()]
+)
+def test_a_control_request_without_a_reply_is_untrusted_and_stays_paused(
+    engine, failure
+):
+    manager = engine.tokenizer_manager
+    manager.rpc_error = failure
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["untrusted"] is True
+    assert body["safe_to_resume"] is False
+    assert "missing_reply" in body
+    assert manager.kinds() == ["pause", "rpc"]
 
 
 def test_a_refusal_before_the_swap_is_409_and_safe_to_resume(engine, monkeypatch):
-    # The pause-mode guard is the refusal a request meets before any
-    # scheduler is sent anything; a mode that stops on_idle is refused.
-    monkeypatch.setattr(routes, "COLLECTIVE_SWAP_PAUSE_MODE", "in_place")
+    # A rank still moving its counter under the pause is refused before
+    # any scheduler is sent the swap, and generation continues.
+    def still_stepping(*args):
+        raise routes.ControlRefusal("rank 0 advanced its forward counter")
+
+    monkeypatch.setattr(routes, "verify_quiesced", still_stepping)
     answer = _post(engine.app, {"job": "j", "stock_forward": True})
     assert answer.status_code == 409
     assert answer.json()["safe_to_resume"] is True
     assert "untrusted" not in answer.json()
-    assert engine.tokenizer_manager.pauses == []
+    assert engine.tokenizer_manager.kinds() == ["pause", "continue"]
+
+
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("router gone"), asyncio.TimeoutError()]
+)
+def test_a_failed_continue_after_the_swap_is_untrusted(engine, failure):
+    # The candidate is installed: neither a refusal (409) nor a retry.
+    manager = engine.tokenizer_manager
+    continues = []
+
+    async def broken(request):
+        continues.append(request)
+        raise failure
+
+    manager.continue_generation = broken
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["resumed"] is False
+    assert body["untrusted"] is True
+    assert repr(failure) == body["resume_error"]
+    assert "progress_gate" not in body
+    assert len(continues) == 1
+
+
+def test_a_pause_without_an_answer_is_409_and_continues(engine):
+    # Nothing was swapped, so the previous forward still serves.
+    manager = engine.tokenizer_manager
+
+    async def stuck(request):
+        manager.calls.append(("pause", request))
+        raise asyncio.TimeoutError()
+
+    manager.pause_generation = stuck
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    assert answer.status_code == 409
+    assert answer.json()["resumed"] is True
+    assert manager.kinds() == ["pause", "continue"]
+
+
+def test_every_tokenizer_worker_mounts_the_same_route(engine, tmp_path):
+    # Multiple tokenizer workers: no election and no relay. Each worker's
+    # app serves the real route and reaches the schedulers through its own
+    # TokenizerManager, which SGLang's router forwards.
+    from fastapi import FastAPI
+
+    second = FastAPI()
+    _mount(second, tmp_path, 1)
+    for app in (engine.app, second):
+        answer = _post(app, {"job": "j", "stock_forward": True})
+        assert answer.status_code == 200, answer.json()
+    assert engine.tokenizer_manager.kinds() == ["pause", "rpc", "continue"] * 2
+    assert not (tmp_path / "control" / "owner.json").exists()
 
 
 def test_a_load_whose_undo_left_torch_state_is_not_a_refusal():

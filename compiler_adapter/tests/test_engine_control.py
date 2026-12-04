@@ -356,7 +356,6 @@ def test_a_speculative_engine_recaptures_its_target_graphs_like_the_a2_ranks(
     counts = (
         "global_rank_count",
         "global_dp_size",
-        "control_rpc_fanout",
         "tokenizer_worker_num",
         "attn_dp_size",
         "tp_size",
@@ -367,6 +366,9 @@ def test_a_speculative_engine_recaptures_its_target_graphs_like_the_a2_ranks(
     }
     assert topology["speculative"] is True
     assert topology["kind"] == "colocated_attention_dp"
+    # SGLang's control plane reaches every leader; the adapter no longer
+    # counts RPC roots of its own.
+    assert "control_rpc_fanout" not in topology
 
     record = _reload(
         scheduler,
@@ -525,7 +527,7 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
         "sglang.srt.plugins": ModuleType("sglang.srt.plugins"),
         "sglang.srt.plugins.hook_registry": SimpleNamespace(
             HookRegistry=registry,
-            HookType=SimpleNamespace(AFTER="after", BEFORE="before"),
+            HookType=SimpleNamespace(AFTER="after", BEFORE="before", AROUND="around"),
         ),
         "sglang.srt.runtime_context": SimpleNamespace(
             get_parallel=lambda: SimpleNamespace(
@@ -549,9 +551,6 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
         patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}),
         patch.object(plugin, "_installed", False),
         patch.object(
-            plugin, "_announce_control_identity", lambda *args, **kwargs: None
-        ),
-        patch.object(
             plugin, "hot_reload", lambda *args, **kwargs: reloads.append(kwargs)
         ),
     ):
@@ -565,6 +564,120 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
     assert call["stock_forward"] is True
     assert call["job"] == "null-1"
     assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
+
+
+def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
+    """install()'s handle_rpc_request hook, on a scheduler whose RPC method
+    is bound, with SGLang's control gather replaced by ``gathered``."""
+    hooks, waits, sent = {}, [], []
+    registry = SimpleNamespace(
+        register=lambda target, hook, kind: hooks.setdefault(target, hook)
+    )
+    distributed = ModuleType("torch.distributed")
+    distributed.get_world_size = lambda *, group: 1
+    distributed.get_rank = lambda *, group: 0
+    torch = ModuleType("torch")
+    torch.distributed = distributed
+
+    def gather(error):
+        sent.append(error)
+        return gathered(error)
+
+    modules = {
+        "torch": torch,
+        "torch.distributed": distributed,
+        "sglang.srt.plugins": ModuleType("sglang.srt.plugins"),
+        "sglang.srt.plugins.hook_registry": SimpleNamespace(
+            HookRegistry=registry,
+            HookType=SimpleNamespace(AFTER="after", BEFORE="before", AROUND="around"),
+        ),
+        "sglang.srt.runtime_context": SimpleNamespace(
+            get_parallel=lambda: parallel
+            or SimpleNamespace(
+                tp_size=1, attn_tp_size=1, attn_dp_size=1, dp_size=1, pp_size=1
+            ),
+            get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
+        ),
+        "sglang.srt.distributed.communication_op": SimpleNamespace(
+            control_request_all_gather_object=gather
+        ),
+        "sglang.srt.managers.io_struct": SimpleNamespace(RpcReqOutput=SimpleNamespace),
+    }
+    scheduler = _scheduler([])
+    scheduler.tp_cpu_group = object()
+    scheduler.forward_ct = 0
+    scheduler.run_batch = lambda batch: batch
+    scheduler.on_idle = lambda: None
+    scheduler.wait_for_launched_forward = lambda: waits.append(True)
+    with (
+        patch.dict(sys.modules, modules),
+        patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}),
+        patch.object(plugin, "_installed", False),
+        patch.object(plugin, "hot_reload", reload or (lambda *args, **kwargs: None)),
+    ):
+        plugin.install()
+        hooks[constants._SCHEDULER_INIT_TARGET](None, scheduler)
+        hook = hooks[constants._HANDLE_RPC_TARGET]
+
+        def call(method, parameters):
+            request = SimpleNamespace(method=method, parameters=parameters)
+            return hook(lambda *args: ("sglang", args), scheduler, request)
+
+        yield SimpleNamespace(call=call, waits=waits, sent=sent, scheduler=scheduler)
+
+
+def test_the_rpc_hook_runs_the_swap_and_gathers_every_ranks_answer(tmp_path):
+    reloads = []
+    for hook in _rpc_hook(
+        tmp_path,
+        gathered=lambda error: [error, None],
+        reload=lambda *args, **kwargs: reloads.append(kwargs),
+    ):
+        reply = hook.call(
+            constants.RPC_METHOD, {"job": "j", "attempt": "a", "stock_forward": True}
+        )
+    assert reply.success is True and reply.message == ""
+    assert hook.waits == [True]
+    assert hook.sent == [None]
+    [call] = reloads
+    assert (call["job"], call["attempt"], call["stock_forward"]) == ("j", "a", True)
+
+
+def test_the_rpc_hook_merges_errors_from_every_leader(tmp_path):
+    # Under --enable-dp-attention-local-control-broadcast SGLang sends the
+    # request to every DP leader itself; each rank's error comes back
+    # through the control gather, deduplicated, and nothing here counts
+    # leaders or addresses ranks.
+    def boom(*args, **kwargs):
+        raise RuntimeError("rank 0 failed")
+
+    parallel = SimpleNamespace(
+        tp_size=2,
+        attn_tp_size=1,
+        attn_dp_size=2,
+        dp_size=1,
+        pp_size=1,
+        attn_dp_rank=0,
+        enable_dp_attention_local_control_broadcast=True,
+    )
+    for hook in _rpc_hook(
+        tmp_path,
+        gathered=lambda error: [error, "rank 1 failed", error],
+        reload=boom,
+        parallel=parallel,
+    ):
+        reply = hook.call(constants.RPC_METHOD, {"job": "j", "attempt": "a"})
+    assert reply.success is False
+    assert reply.message == "rank 0 failed; rank 1 failed"
+    assert hook.sent == ["rank 0 failed"]
+
+
+def test_the_rpc_hook_leaves_every_other_method_to_sglang(tmp_path):
+    for hook in _rpc_hook(tmp_path, gathered=lambda error: [error]):
+        answer = hook.call("update_weights", {"x": 1})
+    assert answer[0] == "sglang"
+    assert answer[1][0] is hook.scheduler
+    assert hook.waits == [] and hook.sent == []
 
 
 ALPHA_RESTORE = (
@@ -1465,3 +1578,32 @@ def test_a_load_that_leaves_parameters_unreadable_names_it_left(tmp_path, monkey
     assert record["process_state_left"] == [
         "unreadable: ZeroDivisionError('division by zero')"
     ]
+
+
+def _progress_file(output_dir, rank, forward_ct, idle):
+    records._write_record(
+        output_dir / "progress" / f"rank-{rank}.json",
+        {"rank": rank, "forward_ct": forward_ct, "idle": idle},
+    )
+
+
+def test_quiesce_accepts_a_paused_rank_that_still_holds_its_batch(tmp_path):
+    # SGLang's in_place pause keeps the running batch, so is_fully_idle is
+    # False; a counter that stands still across the settle is what counts.
+    for rank in (0, 1):
+        _progress_file(tmp_path, rank, 7, False)
+    assert progress.verify_quiesced(tmp_path, (0, 1), sleep=lambda _: None) == {
+        0: 7,
+        1: 7,
+    }
+
+
+def test_quiesce_refuses_a_rank_whose_counter_moves(tmp_path):
+    for rank in (0, 1):
+        _progress_file(tmp_path, rank, 7, True)
+
+    def rank_one_steps(_):
+        _progress_file(tmp_path, 1, 8, True)
+
+    with pytest.raises(errors.ControlRefusal, match=r"rank 1 advanced"):
+        progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_steps)
