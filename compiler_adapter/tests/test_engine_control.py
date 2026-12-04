@@ -1822,6 +1822,41 @@ def test_the_watchdog_never_reads_a_paused_rank_as_idle(tmp_path):
     )
 
 
+def test_a_bystander_watchdog_waits_out_another_workers_reload(tmp_path):
+    # Multi-tokenizer: the serving worker pauses only its own watchdog.
+    # Every other worker sees the shared lock held and does not count a
+    # reload longer than its deadline as a hang.
+    from compiler_adapter.watchdog import _ForwardWatchdog
+
+    lock_path = tmp_path / "control" / "hot-reload.lock"
+    _progress_file(tmp_path, 0, 7, False)
+    fired = []
+    watchdog = _ForwardWatchdog(
+        sample=lambda: progress.sample_forward_progress(tmp_path, (0,)),
+        record=fired.append,
+        stop_engine=lambda: fired.append("stopped"),
+        timeout_seconds=10,
+        poll_seconds=1,
+        expected_ranks=(0,),
+        busy=lambda: relay._file_lock_held(lock_path),
+    )
+    assert relay._file_lock_held(lock_path) is False
+    held = asyncio.run(relay._acquire_file_lock(lock_path, 0))
+    try:
+        assert relay._file_lock_held(lock_path) is True
+        assert watchdog.probe(now=0) is False
+        assert watchdog.probe(now=1000) is False
+    finally:
+        relay._release_file_lock(held)
+    assert relay._file_lock_held(lock_path) is False
+    # The deadline counts from the release, then fires as before.
+    assert watchdog.probe(now=1001) is False
+    assert watchdog.probe(now=1005) is False
+    assert fired == []
+    assert watchdog.probe(now=1012) is True
+    assert fired[-1] == "stopped"
+
+
 def _gate(tmp_path, paused):
     records._write_record(
         tmp_path / "progress" / "rank-0.json",

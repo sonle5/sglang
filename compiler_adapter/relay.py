@@ -261,6 +261,25 @@ async def _acquire_file_lock(path: Path, timeout_seconds: float):
         raise
 
 
+def _file_lock_held(path: Path) -> bool:
+    """Whether some attempt, in any worker, holds the lock at ``path``."""
+    import fcntl
+
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(descriptor)
+
+
 def _release_file_lock(descriptor: int) -> None:
     import fcntl
 

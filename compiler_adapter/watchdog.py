@@ -27,8 +27,10 @@ class _ForwardWatchdog:
         poll_seconds: float,
         monotonic=time.monotonic,
         expected_ranks=(),
+        busy=lambda: False,
     ):
         self._sample = sample
+        self._busy = busy
         self._record = record
         self._stop_engine = stop_engine
         self._timeout_seconds = float(timeout_seconds)
@@ -127,6 +129,14 @@ class _ForwardWatchdog:
 
     def probe(self, *, now: float) -> bool:
         if self._is_paused():
+            return False
+        if self._busy():
+            # Another worker's route holds the engine for a reload, which
+            # bounds its own calls; count this worker's deadline from when
+            # it lets go, as the serving worker's resume() does.
+            self._last_counts = None
+            self._last_idle = None
+            self._last_progress_at = now
             return False
         try:
             counts, idle = self._sample()

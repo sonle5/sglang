@@ -31,6 +31,7 @@ from .progress import (
 from .records import _write_record
 from .relay import (
     _acquire_file_lock,
+    _file_lock_held,
     _gate_on_forward_progress,
     _no_reply_error,
     _release_file_lock,
@@ -70,6 +71,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
     Body, ORJSONResponse = compat.fastapi()
 
     timeout_seconds = _watchdog_seconds()
+    lock_path = output_dir / "control" / "hot-reload.lock"
     runtime = {"pid": None, "watchdog": None, "lock": None}
 
     def sample_progress():
@@ -95,6 +97,10 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             timeout_seconds=timeout_seconds,
             poll_seconds=max(0.1, min(1.0, timeout_seconds / 10)),
             expected_ranks=range(ranks),
+            # The route holds this lock for its whole attempt, and pauses
+            # only its own worker's watchdog: every other worker skips while
+            # the lock is held, so a reload is never read as a hang.
+            busy=lambda: _file_lock_held(lock_path),
         )
         runtime.update({"pid": pid, "watchdog": watchdog, "lock": asyncio.Lock()})
         watchdog.start()
@@ -126,10 +132,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
         tokenizer_manager = compat.global_state()().tokenizer_manager
         try:
             async with state["lock"]:
-                file_lock = await _acquire_file_lock(
-                    output_dir / "control" / "hot-reload.lock",
-                    REPLY_TIMEOUT_S,
-                )
+                file_lock = await _acquire_file_lock(lock_path, REPLY_TIMEOUT_S)
                 attempt = uuid.uuid4().hex
                 response.update(
                     attempt=attempt,
