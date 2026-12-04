@@ -7,8 +7,9 @@ body:
   attributes:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
-      The agent reads the **GPU-hour budget**, **Start root** and optional **Lock** fields when the session starts:
-      each value goes on the first line under its heading. A missing or invalid value fails the session start with a
+      The agent reads the **GPU-hour budget**, **Start root**, **Hardware**, optional **Cluster** and optional **Lock** fields
+      when the session starts: each value goes on the first line under its heading. The session runs on the named Cluster,
+      else on the first connected cluster that serves the Hardware chip. A missing or invalid value fails the session start with a
       message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the start root's, else the
       supplied one, else it builds one) and the platform books the session's GPUs from it. The agent never merges: a person merges every pull request.
 
@@ -29,6 +30,24 @@ body:
     placeholder: "ISL 8192 / OSL 1024, concurrency 64; 4x MI355X"
   validations:
     required: true
+
+- type: input
+  id: hardware
+  attributes:
+    label: Hardware
+    description: The chip the session runs on, in lowercase, such as mi350x or mi355x; the paper's "hardware configuration". The session starts on the first connected cluster that serves this chip.
+    placeholder: "mi355x"
+  validations:
+    required: true
+
+- type: input
+  id: cluster
+  attributes:
+    label: Cluster
+    description: Optional. A cluster name, such as mem1. Used only when that cluster is connected and serves the Hardware chip; otherwise the session start fails, naming this field. Leave empty to take the first connected cluster with the chip.
+    placeholder: "mem1"
+  validations:
+    required: false
 
 - type: input
   id: gpu-hours
