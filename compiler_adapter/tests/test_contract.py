@@ -520,6 +520,24 @@ def test_a_failed_reply_after_some_ranks_committed_stays_paused(engine):
     assert manager.kinds() == ["pause", "rpc"]
 
 
+def test_a_restore_recovers_an_engine_a_mixed_swap_left_paused(engine):
+    # The route keeps nothing from the 503: the lock and the prepare request
+    # are released, so the agent's restore runs as any other swap, pausing
+    # an engine SGLang already holds paused, and continues on success.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="stage 1: boom")
+    assert _post(engine.app, {"job": "j", "stock_forward": True}).status_code == (
+        constants.UNTRUSTED_STATUS
+    )
+    manager.reply = types.SimpleNamespace(success=True, message="")
+    answer = _post(engine.app, {"job": "r", "restore": True})
+    body = answer.json()
+    assert answer.status_code == 200, body
+    assert body["resumed"] is True and "mixed_forward" not in body
+    assert manager.kinds() == ["pause", "rpc", "pause", "rpc", "continue"]
+    assert manager.calls[3][1]["parameters"]["restore"] is True
+
+
 @pytest.mark.parametrize(
     "failure", [RuntimeError("socket gone"), asyncio.TimeoutError()]
 )

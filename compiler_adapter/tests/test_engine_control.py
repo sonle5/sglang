@@ -1460,6 +1460,43 @@ def test_a_swap_that_a_rank_fails_leaves_no_boot_state(tmp_path):
     assert model in forward_module._BOOT_STATES
 
 
+def test_a_restore_after_a_mixed_stage_swap_returns_every_stage_to_boot(tmp_path):
+    """Under pp>1 stage 0 can commit before stage 1 refuses and undoes. A
+    restore then puts stage 0 back and finds stage 1 already there; each
+    stage gathers only among its own ranks, so the two paths never meet."""
+    forward, digest = _stage_identity_forward(tmp_path)
+    committed, refused = _scheduler([]), _scheduler([])
+
+    _reload(committed, tmp_path, job="b1", forward=forward, forward_sha256=digest)
+
+    def stage_1_refuses(value):
+        failed = "layout" if value.get("stage") == "swap" else None
+        return [value, dict(value, rank=1, error=failed)]
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(
+            refused,
+            tmp_path,
+            job="b1",
+            forward=forward,
+            forward_sha256=digest,
+            gather=stage_1_refuses,
+        )
+
+    def no_gather(value):
+        raise AssertionError("a stage already on its baseline gathers nothing")
+
+    put_back = _reload(committed, tmp_path, job="restore", restore=True)
+    already = _reload(refused, tmp_path, job="restore", restore=True, gather=no_gather)
+
+    assert put_back["status"] == "reloaded" and put_back["forward"]["restored"]
+    assert already["status"] == "reloaded" and already["baseline"] is True
+    for scheduler in (committed, refused):
+        model = scheduler.tp_worker.model_runner.model
+        assert "forward" not in vars(model)
+        assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+
+
 def test_a_boot_state_that_cannot_be_returned_fails_the_restore(tmp_path, monkeypatch):
     """When the boot state does not hold after it is put back, the restore
     fails and the engine is not reported as serving its baseline."""
