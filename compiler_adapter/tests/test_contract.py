@@ -148,7 +148,9 @@ def test_a_changed_file_is_refused_before_the_capture(banked, monkeypatch, capsy
     # recorded, and the capture never runs.
     monkeypatch.setenv(
         constants.BANKED_ENV,
-        json.dumps({"path": str(FORWARD), "sha256": "0" * 64, "record_dir": str(banked)}),
+        json.dumps(
+            {"path": str(FORWARD), "sha256": "0" * 64, "record_dir": str(banked)}
+        ),
     )
     model = _Model()
     stock = model.forward
@@ -214,7 +216,10 @@ def test_install_turns_bytecode_writing_off(monkeypatch, tmp_path, variable):
     # A rewritten forward must not be shadowed by a .pyc written beside it.
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
-    _install(monkeypatch, {variable: str(tmp_path) if variable == constants.OUTPUT_DIR_ENV else "{}"})
+    _install(
+        monkeypatch,
+        {variable: str(tmp_path) if variable == constants.OUTPUT_DIR_ENV else "{}"},
+    )
     assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
     assert sys.dont_write_bytecode is True
 
@@ -309,6 +314,7 @@ class _TokenizerManager:
         self.status = "reloaded"
         self.record_extra = {}
         self.forward_ct = 0
+        self.paused = False
         self._progress()
 
     def _progress(self):
@@ -321,6 +327,7 @@ class _TokenizerManager:
                         "rank": rank,
                         "forward_ct": self.forward_ct,
                         "idle": False,
+                        "paused": self.paused,
                         "monotonic_ns": 0,
                     }
                 )
@@ -328,9 +335,12 @@ class _TokenizerManager:
 
     async def pause_generation(self, request):
         self.calls.append(("pause", request))
+        self.paused = True
+        self._progress()
 
     async def continue_generation(self, request):
         self.calls.append(("continue", request))
+        self.paused = False
         self.forward_ct += 1
         self._progress()
 
@@ -454,8 +464,10 @@ def test_a_swap_pauses_in_place_sends_one_control_request_and_continues(engine):
 
 def test_recapture_roles_travel_as_a_json_string(engine):
     # RpcReqInput.parameters holds scalars only.
-    answer = _post(engine.app, {"job": "j", "stock_forward": True,
-                                "recapture_roles": ["target_decode"]})
+    answer = _post(
+        engine.app,
+        {"job": "j", "stock_forward": True, "recapture_roles": ["target_decode"]},
+    )
     assert answer.status_code == 200, answer.json()
     parameters = engine.tokenizer_manager.calls[1][1]["parameters"]
     assert json.loads(parameters["recapture_roles"]) == ["target_decode"]
@@ -536,6 +548,29 @@ def test_a_restore_recovers_an_engine_a_mixed_swap_left_paused(engine):
     assert body["resumed"] is True and "mixed_forward" not in body
     assert manager.kinds() == ["pause", "rpc", "pause", "rpc", "continue"]
     assert manager.calls[3][1]["parameters"]["restore"] is True
+
+
+def test_a_refused_restore_leaves_a_mixed_engine_paused(engine, monkeypatch):
+    # The 503 left SGLang holding the engine paused on no one forward. A
+    # restore refused before its swap returns nothing to a baseline, so it
+    # must not continue the engine the 503 stopped.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="stage 1: boom")
+    assert _post(engine.app, {"job": "j", "stock_forward": True}).status_code == (
+        constants.UNTRUSTED_STATUS
+    )
+
+    def unprepared(*args):
+        raise routes.ControlRefusal("rank 0 did not acknowledge prepare")
+
+    monkeypatch.setattr(routes, "await_prepared", unprepared)
+    answer = _post(engine.app, {"job": "r", "restore": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS, body
+    assert body["safe_to_resume"] is False and body["untrusted"] is True
+    assert body["held_paused"] == [0]
+    assert "resumed" not in body
+    assert manager.kinds() == ["pause", "rpc", "pause"]
 
 
 @pytest.mark.parametrize(

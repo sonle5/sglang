@@ -200,6 +200,7 @@ async def _gate_on_forward_progress(
             forward_ct = value[1]
             wrote_ns = value[2]
             idle = value[3]
+            paused = value[4]
             advanced = (
                 isinstance(forward_ct, int)
                 and not isinstance(forward_ct, bool)
@@ -208,6 +209,9 @@ async def _gate_on_forward_progress(
             fresh_idle = (
                 acknowledged_after_ns is not None
                 and idle is True
+                # A paused loop keeps writing fresh idle records, so only
+                # one that left SGLang's pause is evidence of a resume.
+                and paused is False
                 and isinstance(wrote_ns, int)
                 and not isinstance(wrote_ns, bool)
                 and wrote_ns > acknowledged_after_ns

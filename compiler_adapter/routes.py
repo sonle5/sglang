@@ -24,6 +24,7 @@ from .errors import ControlDeliveryError, ControlRefusal
 from .progress import (
     await_prepared,
     clear_prepare_request,
+    paused_ranks,
     sample_forward_progress,
     verify_quiesced,
 )
@@ -111,6 +112,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
         watchdog = state["watchdog"]
         watchdog.pause()
         paused = False
+        held_before = []
         safe_to_resume = True
         file_lock = None
         response = {"success": False, "served_by": os.getpid()}
@@ -133,6 +135,11 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                     output_dir / "control" / "active-attempt.json",
                     {"job": job, "attempt": attempt},
                 )
+                # An engine SGLang already holds paused was left that way
+                # on purpose (a mixed forward, or torch state an undo left),
+                # so only a swap that succeeds may continue it: a refusal
+                # below leaves the state that paused it, not a baseline.
+                held_before = paused_ranks(output_dir, range(ranks))
                 # SGLang's own pause, in place: every scheduler stops at
                 # its next batch boundary and holds its requests, which
                 # resume on the new forward once generation continues.
@@ -283,14 +290,12 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                             safe_to_resume = False
                             status_code = UNTRUSTED_STATUS
                         else:
-                            response["progress_gate"] = (
-                                await _gate_on_forward_progress(
-                                    output_dir=output_dir,
-                                    ranks=ranks,
-                                    baseline=progress_baseline,
-                                    acknowledged_after_ns=progress_acknowledged_ns,
-                                    timeout_seconds=PROGRESS_GATE_TIMEOUT_S,
-                                )
+                            response["progress_gate"] = await _gate_on_forward_progress(
+                                output_dir=output_dir,
+                                ranks=ranks,
+                                baseline=progress_baseline,
+                                acknowledged_after_ns=progress_acknowledged_ns,
+                                timeout_seconds=PROGRESS_GATE_TIMEOUT_S,
                             )
         except ControlRefusal as error:
             # A clean refusal happens before any scheduler receives the
@@ -323,7 +328,16 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             # permission to commit; the acks also expire on their own.
             clear_prepare_request(output_dir)
             watchdog.resume()
-            if paused and safe_to_resume:
+            if paused and safe_to_resume and held_before:
+                # Nothing this attempt did returned the engine to one
+                # forward, so it stays as the earlier answer left it.
+                response.update(
+                    safe_to_resume=False,
+                    untrusted=True,
+                    held_paused=held_before,
+                )
+                status_code = UNTRUSTED_STATUS
+            elif paused and safe_to_resume:
                 if not await _resume(tokenizer_manager, response):
                     status_code = UNTRUSTED_STATUS
         return response, status_code

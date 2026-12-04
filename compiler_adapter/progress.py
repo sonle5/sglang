@@ -227,6 +227,11 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
     second half of r22's lesson: the old sampler waited ``REPLY_TIMEOUT_S``
     (600 s) for an RPC reply before the watchdog's own 300 s deadline was
     ever consulted, so a watchdog that declared 300 s fired at 600 s.
+
+    A rank that reports SGLang's pause is never idle here: an idle rank
+    may stand still forever, but a paused one (say, an engine a swap left
+    with a mixed forward) must be restored within the watchdog's deadline,
+    whether or not it holds a batch.
     """
     counts: dict[int, int] = {}
     idle: dict[int, bool] = {}
@@ -248,7 +253,7 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
             missing.append(rank)
             continue
         counts[rank] = record["forward_ct"]
-        idle[rank] = record["idle"]
+        idle[rank] = record["idle"] and record.get("paused") is not True
     if missing:
         raise TimeoutError(f"forward-progress ranks {missing} left malformed records")
     return counts, idle
@@ -322,6 +327,20 @@ def _unpaused(output_dir, ranks) -> list[int]:
         if paused is not True:
             unpaused.append(rank)
     return unpaused
+
+
+def paused_ranks(output_dir, ranks) -> list[int]:
+    """The ranks whose last progress record says SGLang holds them paused."""
+    held = []
+    for rank in ranks:
+        path = Path(output_dir) / "progress" / f"rank-{rank}.json"
+        try:
+            paused = json.loads(path.read_text()).get("paused")
+        except (OSError, ValueError):
+            paused = None
+        if paused is True:
+            held.append(rank)
+    return held
 
 
 def _quiesce_read(output_dir, ranks) -> tuple[dict, dict]:

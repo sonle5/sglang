@@ -121,4 +121,3 @@ def engine_topology(scheduler, parallel, *, tokenizer_workers: int) -> dict:
         "draft_runners": len(_draft_runners(scheduler)),
         "dp_attention_local_control_broadcast": local_control,
     }
-

@@ -6,6 +6,7 @@ the retained DSv4.1 identity forward (dsv41_r40), and the DSpark DP2 records
 are the alpha A2 run's own rank files.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ from compiler_adapter import (
     plugin,
     progress,
     records,
+    relay,
 )
 from compiler_adapter import request as request_module
 from compiler_adapter import topology as topology_module
@@ -639,7 +641,9 @@ def test_the_group_accepts_run_wide_ranks_from_a_dp_replica(tmp_path):
     statuses = [_status(2), _status(3)]
     assert (
         records._transaction_group_failures(
-            statuses, stage="prepare", topology={"kind": "single_rank"},
+            statuses,
+            stage="prepare",
+            topology={"kind": "single_rank"},
             leader_count=2,
         )
         == {}
@@ -648,8 +652,10 @@ def test_the_group_accepts_run_wide_ranks_from_a_dp_replica(tmp_path):
 
 def test_the_group_refuses_two_members_reporting_one_rank(tmp_path):
     failures = records._transaction_group_failures(
-        [_status(2), _status(2)], stage="prepare",
-        topology={"kind": "single_rank"}, leader_count=2,
+        [_status(2), _status(2)],
+        stage="prepare",
+        topology={"kind": "single_rank"},
+        leader_count=2,
     )
     assert failures == {2: "rank 2 reported by 2 group members"}
 
@@ -1805,6 +1811,50 @@ def test_quiesce_refuses_a_rank_whose_counter_moves(tmp_path):
         progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_steps)
 
 
+def test_the_watchdog_never_reads_a_paused_rank_as_idle(tmp_path):
+    # An idle rank may stand still forever; one SGLang holds paused (a
+    # mixed forward the route did not continue) must be restored in time.
+    _progress_file(tmp_path, 0, 7, True, paused=False)
+    _progress_file(tmp_path, 1, 7, True, paused=True)
+    assert progress.sample_forward_progress(tmp_path, (0, 1)) == (
+        {0: 7, 1: 7},
+        {0: True, 1: False},
+    )
+
+
+def _gate(tmp_path, paused):
+    records._write_record(
+        tmp_path / "progress" / "rank-0.json",
+        {
+            "rank": 0,
+            "forward_ct": 7,
+            "idle": True,
+            "paused": paused,
+            "monotonic_ns": 20,
+        },
+    )
+    return asyncio.run(
+        relay._gate_on_forward_progress(
+            output_dir=tmp_path,
+            ranks=1,
+            baseline={0: (None, 7, 5, True, True)},
+            acknowledged_after_ns=10,
+            timeout_seconds=0,
+        )
+    )
+
+
+def test_a_fresh_idle_record_out_of_the_pause_proves_the_resume(tmp_path):
+    assert _gate(tmp_path, paused=False)["evidence"] == {"0": "fresh_idle"}
+
+
+def test_a_fresh_idle_record_still_paused_proves_nothing(tmp_path):
+    # A paused loop keeps writing fresh idle records, so the gate waits
+    # for one that left SGLang's pause.
+    with pytest.raises(errors.ControlDeliveryError, match="rank 0 did not step"):
+        _gate(tmp_path, paused=True)
+
+
 # Ported from sonle5/nexus-compiler #513/#526 (tests/test_sglang_engine_control.py),
 # without its fallback: this fork publishes the values, so a missing one
 # fails loud instead of being re-derived.
@@ -1905,7 +1955,9 @@ def test_an_image_publishing_no_world_fails_the_boot(tmp_path):
     [(False, 0, 2, 2), (False, 1, 2, 6), (True, 1, 2, 2)],
     ids=["first-replica", "second-replica", "attention-dp"],
 )
-def test_a_rank_is_numbered_across_dp_replicas(attention, dp_rank, world_rank, expected):
+def test_a_rank_is_numbered_across_dp_replicas(
+    attention, dp_rank, world_rank, expected
+):
     # Each dp_size replica is its own WORLD of launch_world_size ranks, so
     # its world rank restarts at 0; one attention-DP WORLD holds them all.
     parallel = SimpleNamespace(

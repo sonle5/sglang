@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def read_forward_progress(output_dir, ranks) -> dict:
-    """Each rank's counter, write time and idle state."""
+    """Each rank's counter, write time, idle state and pause flag."""
     directory = Path(output_dir) / "progress"
     counters = {}
     for rank in ranks:
@@ -23,6 +23,7 @@ def read_forward_progress(output_dir, ranks) -> dict:
             record.get("forward_ct"),
             record.get("monotonic_ns"),
             record.get("idle"),
+            record.get("paused"),
         )
     return counters
 
