@@ -136,6 +136,11 @@ USED = [
     ("sglang.srt.plugins.hook_registry", "HookType.AROUND"),
     ("sglang.srt.plugins.hook_registry", "HookRegistry.register"),
     ("sglang.srt.server_args", "ServerArgs.get_tokenizer_worker_class"),
+    # The published world engine control counts ranks from, never re-derives.
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.launch_world_size"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.launch_world_rank"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.tp_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.attn_tp_group"),
 ]
 
 

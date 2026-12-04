@@ -170,8 +170,22 @@ def _scheduler(calls, *, speculative=False):
     return scheduler
 
 
+def _world(width=1, rank=0, first_rank=0) -> dict:
+    """What this fork's SGLang publishes about the WORLD a scheduler
+    joined: ``launch_world_size``/``launch_world_rank`` and the groups
+    engine control reads its leader from."""
+    group = SimpleNamespace(first_rank=first_rank)
+    return {
+        "launch_world_size": width,
+        "launch_world_rank": rank,
+        "tp_group": group,
+        "attn_tp_group": group,
+    }
+
+
 def _a2_parallel():
     return SimpleNamespace(
+        **_world(width=2),
         tp_size=2,
         attn_tp_size=1,
         attn_dp_size=2,
@@ -510,10 +524,11 @@ def test_the_route_reads_a_forward_a_stock_forward_and_a_restore():
     )
 
 
-def _scheduler_hook(tmp_path, **published):
+def _scheduler_hook(tmp_path, published=None):
     """Run install()'s scheduler hook on a one-rank WORLD whose parallel
-    context also publishes ``published``; returns the hot_reload calls of
-    one forward RPC."""
+    context publishes ``published`` (by default that same WORLD); returns
+    the hot_reload calls of one forward RPC."""
+    published = _world() if published is None else published
     hooks, reloads = {}, []
     registry = SimpleNamespace(
         register=lambda target, hook, kind: hooks.setdefault(target, hook)
@@ -567,7 +582,7 @@ def _scheduler_hook(tmp_path, **published):
 
 def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
     """install() registers the hook that binds the RPC on each scheduler."""
-    [call] = _scheduler_hook(tmp_path, launch_world_size=1, launch_world_rank=0)
+    [call] = _scheduler_hook(tmp_path)
     assert call["stock_forward"] is True
     assert call["job"] == "null-1"
     assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
@@ -580,9 +595,12 @@ def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
     registry = SimpleNamespace(
         register=lambda target, hook, kind: hooks.setdefault(target, hook)
     )
+    parallel = parallel or SimpleNamespace(
+        tp_size=1, attn_tp_size=1, attn_dp_size=1, dp_size=1, pp_size=1, **_world()
+    )
     distributed = ModuleType("torch.distributed")
-    distributed.get_world_size = lambda *, group: 1
-    distributed.get_rank = lambda *, group: 0
+    distributed.get_world_size = lambda *, group: parallel.launch_world_size
+    distributed.get_rank = lambda *, group: parallel.launch_world_rank
     torch = ModuleType("torch")
     torch.distributed = distributed
 
@@ -599,10 +617,7 @@ def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
             HookType=SimpleNamespace(AFTER="after", BEFORE="before", AROUND="around"),
         ),
         "sglang.srt.runtime_context": SimpleNamespace(
-            get_parallel=lambda: parallel
-            or SimpleNamespace(
-                tp_size=1, attn_tp_size=1, attn_dp_size=1, dp_size=1, pp_size=1
-            ),
+            get_parallel=lambda: parallel,
             get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
         ),
         "sglang.srt.distributed.communication_op": SimpleNamespace(
@@ -666,6 +681,7 @@ def test_the_rpc_hook_merges_errors_from_every_leader(tmp_path):
         pp_size=1,
         attn_dp_rank=0,
         enable_dp_attention_local_control_broadcast=True,
+        **_world(width=2),
     )
     for hook in _rpc_hook(
         tmp_path,
@@ -1616,35 +1632,20 @@ def test_quiesce_refuses_a_rank_whose_counter_moves(tmp_path):
         progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_steps)
 
 
-# Ported from sonle5/nexus-compiler #513/#526 (tests/test_sglang_engine_control.py).
+# Ported from sonle5/nexus-compiler #513/#526 (tests/test_sglang_engine_control.py),
+# without its fallback: this fork publishes the values, so a missing one
+# fails loud instead of being re-derived.
 
 
-@pytest.mark.parametrize(
-    "parallel, ranks",
-    [
-        # 1.0: --tp 2 --attn-dp-size 2 --dp 2 is two TP2 replicas
-        ({"tp_size": 2, "attn_dp_size": 2, "dp_size": 2}, 4),
-        # before 1.0: --tp 4 --dp 4 --enable-dp-attention is one TP4 engine
-        ({"tp_size": 4, "dp_size": 4, "enable_dp_attention": True}, 4),
-        # a transitional image with attn_dp_size 1 and the deprecated switch
-        (
-            {"tp_size": 4, "dp_size": 4, "attn_dp_size": 1, "enable_dp_attention": True},
-            4,
-        ),
-        ({"tp_size": 4, "dp_size": 4}, 16),
-        # an elastic-EP joiner's ranks count once per replica
-        ({"ep_join_rank_offset": 1, "tp_size": 2, "pp_size": 1, "dp_size": 2}, 6),
-    ],
-)
-def test_the_rank_count_is_the_resolved_world_size(parallel, ranks):
-    assert topology_module.global_rank_count(SimpleNamespace(**parallel)) == ranks
-
-
-def test_the_rank_count_reads_sglang_s_published_world():
-    # The count is the published width times the replicas, never the
-    # formula (here tp x pp would give 2).
-    parallel = SimpleNamespace(tp_size=2, pp_size=1, dp_size=2, launch_world_size=3)
-    assert topology_module.global_rank_count(parallel) == 6
+@pytest.mark.parametrize("width, dp_size, ranks", [(2, 1, 2), (2, 2, 4), (3, 2, 6)])
+def test_the_rank_count_reads_sglang_s_published_world(width, dp_size, ranks):
+    # Each dp_size replica is its own WORLD of the published width; the
+    # count is never a formula over tp, pp or attention DP (tp x pp here
+    # would give 4).
+    parallel = SimpleNamespace(
+        tp_size=4, pp_size=1, dp_size=dp_size, launch_world_size=width
+    )
+    assert topology_module.global_rank_count(parallel) == ranks
 
 
 class _Unset:
@@ -1657,8 +1658,24 @@ class _Unset:
     tp_size, pp_size, dp_size = 4, 1, 2
 
 
-def test_an_unset_published_world_falls_back_to_the_formula():
-    assert topology_module.global_rank_count(_Unset()) == 8
+@pytest.mark.parametrize(
+    "parallel",
+    [_Unset(), SimpleNamespace(tp_size=4, pp_size=1, dp_size=2)],
+    ids=["unset", "absent"],
+)
+def test_an_unpublished_world_fails_loud_rather_than_re_deriving(parallel):
+    with pytest.raises(RuntimeError, match="SGLang published no launch_world_size"):
+        topology_module.global_rank_count(parallel)
+
+
+@pytest.mark.parametrize("attention", [True, False])
+def test_an_unpublished_group_fails_loud_rather_than_re_deriving(attention):
+    parallel = SimpleNamespace(
+        attn_dp_enabled=attention, launch_world_size=8, tp_size=8, tp_rank=7
+    )
+    group = "attn_tp_group" if attention else "tp_group"
+    with pytest.raises(RuntimeError, match=f"SGLang published no {group}"):
+        topology_module.dp_leader_rank(parallel)
 
 
 @pytest.mark.parametrize(
@@ -1702,8 +1719,9 @@ def test_the_leader_under_attention_cp_is_the_first_cp_group_s_rank():
 )
 def test_a_world_unlike_sglang_s_published_one_fails_the_boot(tmp_path, published):
     with pytest.raises(RuntimeError, match="SGLang published launch_world"):
-        _scheduler_hook(tmp_path, **published)
+        _scheduler_hook(tmp_path, {**_world(), **published})
 
 
-def test_an_image_publishing_no_world_is_not_checked(tmp_path):
-    assert len(_scheduler_hook(tmp_path)) == 1
+def test_an_image_publishing_no_world_fails_the_boot(tmp_path):
+    with pytest.raises(RuntimeError, match="SGLang published no"):
+        _scheduler_hook(tmp_path, {})
