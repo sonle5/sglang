@@ -170,14 +170,16 @@ def _scheduler(calls, *, speculative=False):
     return scheduler
 
 
-def _world(width=1, rank=0, first_rank=0) -> dict:
+def _world(width=1, rank=0, first_rank=0, dp_ranks=1) -> dict:
     """What this fork's SGLang publishes about the WORLD a scheduler
-    joined: ``launch_world_size``/``launch_world_rank`` and the groups
-    engine control reads its leader from."""
+    joined: ``launch_world_size``/``launch_world_rank``, the WORLD group,
+    ``num_dp_ranks`` and the groups engine control reads its leader from."""
     group = SimpleNamespace(first_rank=first_rank)
     return {
         "launch_world_size": width,
         "launch_world_rank": rank,
+        "num_dp_ranks": dp_ranks,
+        "world_group": SimpleNamespace(cpu_group=object()),
         "tp_group": group,
         "attn_tp_group": group,
     }
@@ -185,7 +187,7 @@ def _world(width=1, rank=0, first_rank=0) -> dict:
 
 def _a2_parallel():
     return SimpleNamespace(
-        **_world(width=2),
+        **_world(width=2, dp_ranks=2),
         tp_size=2,
         attn_tp_size=1,
         attn_dp_size=2,
@@ -548,13 +550,15 @@ def _scheduler_hook(tmp_path, published=None):
         ),
         "sglang.srt.runtime_context": SimpleNamespace(
             get_parallel=lambda: SimpleNamespace(
-                tp_size=1,
-                attn_tp_size=1,
-                attn_dp_size=1,
-                dp_size=1,
-                pp_size=1,
-                nnodes=1,
-                **published,
+                **{
+                    "tp_size": 1,
+                    "attn_tp_size": 1,
+                    "attn_dp_size": 1,
+                    "dp_size": 1,
+                    "pp_size": 1,
+                    "nnodes": 1,
+                    **published,
+                }
             ),
             get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
         ),
@@ -1725,3 +1729,43 @@ def test_a_world_unlike_sglang_s_published_one_fails_the_boot(tmp_path, publishe
 def test_an_image_publishing_no_world_fails_the_boot(tmp_path):
     with pytest.raises(RuntimeError, match="SGLang published no"):
         _scheduler_hook(tmp_path, {})
+
+
+@pytest.mark.parametrize(
+    "attention, dp_rank, world_rank, expected",
+    [(False, 0, 2, 2), (False, 1, 2, 6), (True, 1, 2, 2)],
+    ids=["first-replica", "second-replica", "attention-dp"],
+)
+def test_a_rank_is_numbered_across_dp_replicas(attention, dp_rank, world_rank, expected):
+    # Each dp_size replica is its own WORLD of launch_world_size ranks, so
+    # its world rank restarts at 0; one attention-DP WORLD holds them all.
+    parallel = SimpleNamespace(
+        attn_dp_enabled=attention, dp_rank=dp_rank, launch_world_size=4
+    )
+    assert topology_module.global_rank(parallel, world_rank) == expected
+
+
+def test_an_unpublished_dp_rank_count_fails_loud_rather_than_re_deriving():
+    parallel = SimpleNamespace(dp_size=2, attn_dp_size=2, launch_world_size=4)
+    with pytest.raises(RuntimeError, match="SGLang published no num_dp_ranks"):
+        topology_module.global_dp_size(parallel)
+
+
+def test_two_replicas_world_rank_0_write_distinct_rank_files(tmp_path):
+    # Replica 1's WORLD rank 0 is run-wide rank 1, so it neither overwrites
+    # replica 0's files nor leaves rank 1's missing.
+    published = {**_world(dp_ranks=2), "dp_size": 2, "dp_rank": 1}
+    published["tp_group"] = SimpleNamespace(first_rank=0)
+    [call] = _scheduler_hook(tmp_path, published)
+    assert call["rank"] == 1
+    assert call["leader_rank"] == 1
+    assert call["leader_count"] == 2
+    assert (tmp_path / "control" / "rpc" / "rank-1.json").exists()
+    assert not (tmp_path / "control" / "rpc" / "rank-0.json").exists()
+
+
+def test_an_image_publishing_no_world_group_fails_the_boot(tmp_path):
+    published = _world()
+    del published["world_group"]
+    with pytest.raises(RuntimeError, match="SGLang published no world_group"):
+        _scheduler_hook(tmp_path, published)

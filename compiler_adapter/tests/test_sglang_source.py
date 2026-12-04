@@ -141,6 +141,9 @@ USED = [
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.launch_world_rank"),
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.tp_group"),
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.attn_tp_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.world_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.num_dp_ranks"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.dp_rank"),
 ]
 
 

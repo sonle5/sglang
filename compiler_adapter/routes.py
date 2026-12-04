@@ -20,7 +20,7 @@ from .constants import (
     SWAP_PAUSE_MODE,
     UNTRUSTED_STATUS,
 )
-from .errors import ControlDeliveryError, ControlRefusal, ControlUndelivered
+from .errors import ControlDeliveryError, ControlRefusal
 from .progress import (
     await_prepared,
     clear_prepare_request,
@@ -137,12 +137,24 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                 # its next batch boundary and holds its requests, which
                 # resume on the new forward once generation continues.
                 paused = True
-                await asyncio.wait_for(
-                    tokenizer_manager.pause_generation(
-                        compat.pause_request()(mode=SWAP_PAUSE_MODE)
-                    ),
-                    REPLY_TIMEOUT_S,
-                )
+                try:
+                    await asyncio.wait_for(
+                        tokenizer_manager.pause_generation(
+                            compat.pause_request()(mode=SWAP_PAUSE_MODE)
+                        ),
+                        REPLY_TIMEOUT_S,
+                    )
+                except BaseException as error:
+                    # Nothing was swapped, but SGLang's control plane did
+                    # not answer its own pause: the engine, not the
+                    # candidate, is in question. Continue (the finally
+                    # below) and answer untrusted, never a refusal.
+                    response.update(
+                        untrusted=True,
+                        error=f"pause_generation got no answer: {error!r}",
+                    )
+                    status_code = UNTRUSTED_STATUS
+                    return response, status_code
                 response["pause"] = {"mode": SWAP_PAUSE_MODE}
                 # Paused is SGLang's word; this checks it from the files
                 # the ranks write, at no collective's cost. A rank still
@@ -280,7 +292,6 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             response["error"] = str(error)
             response["untrusted"] = True
             response["safe_to_resume"] = False
-            response["undelivered"] = isinstance(error, ControlUndelivered)
             safe_to_resume = False
             status_code = UNTRUSTED_STATUS
         except TimeoutError as error:

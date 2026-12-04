@@ -32,10 +32,12 @@ from .relay import (
 )
 from .routes import _mount_route
 from .topology import (
+    _published,
     check_world,
     dp_leader_rank,
     engine_topology,
     global_dp_size,
+    global_rank,
     global_rank_count,
 )
 
@@ -91,16 +93,16 @@ def install() -> None:
             tokenizer_workers=get_serving().tokenizer_worker_num,
         )
         parallel = get_parallel()
-        world_group = getattr(scheduler, "world_group", None)
-        group = (
-            world_group.cpu_group if world_group is not None else scheduler.tp_cpu_group
-        )
-        rank = dist.get_rank(group=group)
+        group = _published(parallel, "world_group").cpu_group
+        world_rank = dist.get_rank(group=group)
+        check_world(parallel, world_rank, dist.get_world_size(group=group))
+        # Every file the route reads is keyed by this run-wide rank: two
+        # DP replicas each have a WORLD rank 0.
+        rank = global_rank(parallel, world_rank)
         leader_count = global_dp_size(parallel)
         if leader_count < 1:
             raise RuntimeError("global dp_size must be positive for engine control")
         leader_rank = dp_leader_rank(parallel)
-        check_world(parallel, rank, dist.get_world_size(group=group))
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
 

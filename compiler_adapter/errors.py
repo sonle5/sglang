@@ -25,17 +25,5 @@ class ControlRefusal(ControlDeliveryError):
     """
 
 
-class ControlUndelivered(ControlDeliveryError):
-    """The channel could not send a control RPC to any rank (#2263).
-
-    Raised before the first send succeeded: a root never announced its
-    identity, or the first rank was not routable. No rank entered
-    ``handle_rpc_request``, so the candidate is not accountable. The
-    engine is still untrusted, because the root that could not be reached
-    is a scheduler that is gone or wedged; unlike :class:`ControlRefusal`
-    it does not answer 409, which would block the candidate.
-    """
-
-
 class Refused(RuntimeError):
     """This rank cannot take the reload; no rank has changed."""

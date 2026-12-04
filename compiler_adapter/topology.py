@@ -59,14 +59,25 @@ def check_world(parallel, rank: int, width: int) -> None:
             )
 
 
+def global_rank(parallel, world_rank: int) -> int:
+    """This scheduler's rank across every DP replica.
+
+    Each ``dp_size`` replica builds its own WORLD (its own ``nccl_port``),
+    so ``launch_world_rank`` restarts at 0 in every replica: offset it by
+    the replica SGLang published as ``dp_rank``, the numbering
+    :func:`global_rank_count` and :func:`dp_leader_rank` use. Under
+    attention DP one WORLD holds every rank and ``dp_rank`` is the
+    attention-DP rank, so there is no offset.
+    """
+    if attention_dp_enabled(parallel):
+        return world_rank
+    replica = int(getattr(parallel, "dp_rank", None) or 0)
+    return replica * int(_published(parallel, "launch_world_size")) + world_rank
+
+
 def global_dp_size(parallel) -> int:
-    """The run-wide scheduler count, not one scheduler's local view."""
-    count = getattr(parallel, "num_dp_ranks", None)
-    if count is None:
-        count = int(getattr(parallel, "dp_size", 1)) * int(
-            getattr(parallel, "attn_dp_size", 1)
-        )
-    return int(count)
+    """The run-wide scheduler count, SGLang's published ``num_dp_ranks``."""
+    return int(_published(parallel, "num_dp_ranks"))
 
 
 def dp_leader_rank(parallel) -> int:

@@ -525,18 +525,26 @@ def test_a_failed_continue_after_the_swap_is_untrusted(engine, failure):
     assert len(continues) == 1
 
 
-def test_a_pause_without_an_answer_is_409_and_continues(engine):
-    # Nothing was swapped, so the previous forward still serves.
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("router gone"), asyncio.TimeoutError()]
+)
+def test_a_pause_without_an_answer_is_untrusted_not_a_refusal(engine, failure):
+    # Nothing was swapped, but nobody knows which schedulers stopped: the
+    # engine is in question, not the candidate, so this is never a 409.
+    # Generation is still continued, which an unpaused rank ignores.
     manager = engine.tokenizer_manager
 
     async def stuck(request):
         manager.calls.append(("pause", request))
-        raise asyncio.TimeoutError()
+        raise failure
 
     manager.pause_generation = stuck
     answer = _post(engine.app, {"job": "j", "stock_forward": True})
-    assert answer.status_code == 409
-    assert answer.json()["resumed"] is True
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["untrusted"] is True
+    assert "pause_generation got no answer" in body["error"]
+    assert body["resumed"] is True
     assert manager.kinds() == ["pause", "continue"]
 
 
