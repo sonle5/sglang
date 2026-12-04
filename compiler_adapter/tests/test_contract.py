@@ -573,6 +573,47 @@ def test_a_refused_restore_leaves_a_mixed_engine_paused(engine, monkeypatch):
     assert manager.kinds() == ["pause", "rpc", "pause"]
 
 
+def test_a_refusal_after_a_continued_refusal_still_resumes(engine, monkeypatch):
+    # SGLang's paused flag in the progress records lags a continue until
+    # each loop passes again. A second refusal in that window must not
+    # read the engine as held paused: this route continued it.
+    manager = engine.tokenizer_manager
+    continue_generation = manager.continue_generation
+
+    async def lagging(request):
+        manager.calls.append(("continue", request))
+
+    def unprepared(*args):
+        raise routes.ControlRefusal("rank 0 did not acknowledge prepare")
+
+    monkeypatch.setattr(routes, "await_prepared", unprepared)
+    manager.continue_generation = lagging
+    assert _post(engine.app, {"job": "j", "stock_forward": True}).status_code == 409
+    manager.continue_generation = continue_generation
+    answer = _post(engine.app, {"job": "k", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == 409, body
+    assert body["resumed"] is True and "held_paused" not in body
+    assert manager.kinds() == ["pause", "continue", "pause", "continue"]
+
+
+def test_a_restore_after_a_held_continue_continues_again(engine, monkeypatch):
+    # Once a swap continues the held engine, the hold is over: a later
+    # refusal is the candidate's 409, and generation resumes.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="stage 1: boom")
+    _post(engine.app, {"job": "j", "stock_forward": True})
+    manager.reply = types.SimpleNamespace(success=True, message="")
+    assert _post(engine.app, {"job": "r", "restore": True}).status_code == 200
+
+    def unprepared(*args):
+        raise routes.ControlRefusal("rank 0 did not acknowledge prepare")
+
+    monkeypatch.setattr(routes, "await_prepared", unprepared)
+    body = _post(engine.app, {"job": "k", "stock_forward": True}).json()
+    assert body["resumed"] is True and "held_paused" not in body
+
+
 @pytest.mark.parametrize(
     "failure", [RuntimeError("socket gone"), asyncio.TimeoutError()]
 )

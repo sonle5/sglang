@@ -48,6 +48,11 @@ def _process_state_left(records: list[dict]) -> dict:
     }
 
 
+def _held_path(output_dir: Path) -> Path:
+    """Written when an attempt leaves SGLang's pause on; removed on continue."""
+    return output_dir / "control" / "held-paused.json"
+
+
 def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None:
     """Serve ``ROUTE`` through SGLang's own control plane.
 
@@ -112,6 +117,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
         watchdog = state["watchdog"]
         watchdog.pause()
         paused = False
+        pause_sent = False
         held_before = []
         safe_to_resume = True
         file_lock = None
@@ -135,11 +141,17 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                     output_dir / "control" / "active-attempt.json",
                     {"job": job, "attempt": attempt},
                 )
-                # An engine SGLang already holds paused was left that way
-                # on purpose (a mixed forward, or torch state an undo left),
-                # so only a swap that succeeds may continue it: a refusal
-                # below leaves the state that paused it, not a baseline.
-                held_before = paused_ranks(output_dir, range(ranks))
+                # An engine an earlier attempt left paused (a mixed forward,
+                # or torch state an undo left) may be continued only by a
+                # swap that succeeds: a refusal below leaves the state that
+                # paused it, not a baseline. Both must hold: this route's
+                # own note that it left the pause on, and SGLang's flag in
+                # the progress records. The flag alone lags a continue until
+                # each loop passes again, and the note alone outlives a
+                # cold boot.
+                if _held_path(output_dir).exists():
+                    held_before = paused_ranks(output_dir, range(ranks))
+                pause_sent = True
                 # SGLang's own pause, in place: every scheduler stops at
                 # its next batch boundary and holds its requests, which
                 # resume on the new forward once generation continues.
@@ -340,6 +352,12 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             elif paused and safe_to_resume:
                 if not await _resume(tokenizer_manager, response):
                     status_code = UNTRUSTED_STATUS
+            if response.get("resumed") is True:
+                _held_path(output_dir).unlink(missing_ok=True)
+            elif pause_sent:
+                _write_record(
+                    _held_path(output_dir), {"attempt": response.get("attempt")}
+                )
         return response, status_code
 
     compat.require_admin(ROUTE)
