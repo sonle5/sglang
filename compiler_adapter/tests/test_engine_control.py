@@ -526,7 +526,12 @@ def test_the_route_reads_a_forward_a_stock_forward_and_a_restore():
     )
 
 
-def _scheduler_hook(tmp_path, published=None):
+def control_gather(value):
+    """Stands in for SGLang's control_request_all_gather_object."""
+    return [value]
+
+
+def _scheduler_hook(tmp_path, published=None, wait=None):
     """Run install()'s scheduler hook on a one-rank WORLD whose parallel
     context publishes ``published`` (by default that same WORLD); returns
     the hot_reload calls of one forward RPC."""
@@ -562,12 +567,16 @@ def _scheduler_hook(tmp_path, published=None):
             ),
             get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
         ),
+        "sglang.srt.distributed.communication_op": SimpleNamespace(
+            control_request_all_gather_object=control_gather
+        ),
     }
     scheduler = _scheduler([])
     scheduler.tp_cpu_group = object()
     scheduler.forward_ct = 0
     scheduler.run_batch = lambda batch: batch
     scheduler.on_idle = lambda: None
+    scheduler.wait_for_launched_forward = wait or (lambda: None)
     with (
         patch.dict(sys.modules, modules),
         patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}),
@@ -589,7 +598,60 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
     [call] = _scheduler_hook(tmp_path)
     assert call["stock_forward"] is True
     assert call["job"] == "null-1"
+    assert call["pre_error"] is None
     assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
+
+
+def test_the_swap_agrees_over_sglang_s_control_gather_not_world(tmp_path):
+    # Under pp>1 SGLang runs a control request one stage at a time and
+    # folds the stages' verdicts; a WORLD gather would wait on stages that
+    # have not received it. The swap's agreements use the gather SGLang
+    # merges this RPC's reply over.
+    [call] = _scheduler_hook(tmp_path)
+    assert call["gather"] is control_gather
+
+
+def test_a_failed_wait_still_enters_the_swap_s_gathers(tmp_path):
+    # A rank that raised before hot_reload and went straight to the reply
+    # gather would leave its peers in the prepare gather; its error is the
+    # prepare stage's instead.
+    def wait():
+        raise RuntimeError("launched forward failed")
+
+    [call] = _scheduler_hook(tmp_path, wait=wait)
+    assert str(call["pre_error"]) == "launched forward failed"
+
+
+def _status(rank):
+    return {
+        "schema_version": records.TRANSACTION_SCHEMA,
+        "stage": "prepare",
+        "rank": rank,
+        "topology": {"kind": "single_rank"},
+        "recapture_roles": [],
+        "leader_count": 2,
+    }
+
+
+def test_the_group_accepts_run_wide_ranks_from_a_dp_replica(tmp_path):
+    # dp_size=2 without attention DP: replica 1's TP group holds run-wide
+    # ranks 2 and 3, which are positions 0 and 1 of the control gather.
+    statuses = [_status(2), _status(3)]
+    assert (
+        records._transaction_group_failures(
+            statuses, stage="prepare", topology={"kind": "single_rank"},
+            leader_count=2,
+        )
+        == {}
+    )
+
+
+def test_the_group_refuses_two_members_reporting_one_rank(tmp_path):
+    failures = records._transaction_group_failures(
+        [_status(2), _status(2)], stage="prepare",
+        topology={"kind": "single_rank"}, leader_count=2,
+    )
+    assert failures == {2: "rank 2 reported by 2 group members"}
 
 
 def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
@@ -718,12 +780,13 @@ ALPHA_RESTORE = (
 )
 
 
-def _ack(output_dir, rank):
+def _ack(output_dir, rank, paused=True):
     """Rank ``rank``'s step loop publishing its ack, as _write_step_progress
     does after each step."""
     ack = progress._pending_prepare(SimpleNamespace(), output_dir)
     records._write_record(
-        output_dir / "progress" / f"rank-{rank}.json", {"rank": rank, "prepared": ack}
+        output_dir / "progress" / f"rank-{rank}.json",
+        {"rank": rank, "paused": paused, "prepared": ack},
     )
 
 
@@ -752,6 +815,19 @@ def test_prepare_commits_only_when_every_rank_acked(tmp_path):
     )
 
 
+def test_an_ack_from_a_rank_sglang_has_not_paused_does_not_count(tmp_path):
+    # The tokenizer's pause_generation returns once the request is sent;
+    # a rank that acks before its scheduler took the pause may still enter
+    # a batch beside the commit.
+    progress.request_prepare(tmp_path, "op-1")
+    _ack(tmp_path, 0)
+    _ack(tmp_path, 1, paused=False)
+    with pytest.raises(errors.ControlRefusal, match=r"ranks \[1\] of \[0, 1\]"):
+        progress.await_prepared(
+            tmp_path, [0, 1], "op-1", timeout_seconds=0, sleep=lambda _: None
+        )
+
+
 def test_a_paused_loop_acks_from_its_iteration_counter(tmp_path):
     """A paused PP disaggregation loop runs no batch and, while its queues
     hold the requests an in_place pause keeps, never reaches on_idle(). It
@@ -778,6 +854,7 @@ def test_a_paused_loop_acks_from_its_iteration_counter(tmp_path):
     scheduler.increment_scheduler_iterations()
     assert len(passes) == 2
     assert json.loads(record.read_text())["forward_ct"] == 7
+    assert json.loads(record.read_text())["paused"] is True
     assert progress.await_prepared(
         tmp_path, [3], "op-1", timeout_seconds=0, sleep=lambda _: None
     ) == {"op": "op-1", "prepared": [3]}
@@ -1638,10 +1715,10 @@ def test_a_load_that_leaves_parameters_unreadable_names_it_left(tmp_path, monkey
     ]
 
 
-def _progress_file(output_dir, rank, forward_ct, idle):
+def _progress_file(output_dir, rank, forward_ct, idle, paused=True):
     records._write_record(
         output_dir / "progress" / f"rank-{rank}.json",
-        {"rank": rank, "forward_ct": forward_ct, "idle": idle},
+        {"rank": rank, "forward_ct": forward_ct, "idle": idle, "paused": paused},
     )
 
 
@@ -1651,6 +1728,30 @@ def test_quiesce_accepts_a_paused_rank_that_still_holds_its_batch(tmp_path):
     for rank in (0, 1):
         _progress_file(tmp_path, rank, 7, False)
     assert progress.verify_quiesced(tmp_path, (0, 1), sleep=lambda _: None) == {
+        0: 7,
+        1: 7,
+    }
+
+
+def test_quiesce_refuses_a_rank_sglang_has_not_paused(tmp_path):
+    # A counter that stands still proves nothing about a rank whose
+    # scheduler has not yet taken the pause the tokenizer only sent.
+    _progress_file(tmp_path, 0, 7, False)
+    _progress_file(tmp_path, 1, 7, False, paused=False)
+    with pytest.raises(errors.ControlRefusal, match=r"rank 1 did not report"):
+        progress.verify_quiesced(
+            tmp_path, (0, 1), timeout_seconds=0, sleep=lambda _: None
+        )
+
+
+def test_quiesce_waits_for_a_rank_to_take_the_pause(tmp_path):
+    _progress_file(tmp_path, 0, 7, False)
+    _progress_file(tmp_path, 1, 7, False, paused=False)
+
+    def rank_one_pauses(_):
+        _progress_file(tmp_path, 1, 7, False)
+
+    assert progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_pauses) == {
         0: 7,
         1: 7,
     }

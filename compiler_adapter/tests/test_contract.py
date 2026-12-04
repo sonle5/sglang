@@ -506,6 +506,20 @@ def test_a_swap_failure_whose_undo_left_torch_state_stays_paused(engine):
     assert manager.kinds() == ["pause", "rpc"]
 
 
+def test_a_failed_reply_after_some_ranks_committed_stays_paused(engine):
+    # Under pp>1 each stage runs its own transaction in turn and SGLang
+    # folds the verdicts, so an earlier stage can commit before a later
+    # one refuses: no one forward serves, and the engine is not handed back.
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="stage 1: boom")
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["mixed_forward"] == ["0"]
+    assert body["safe_to_resume"] is False and body["untrusted"] is True
+    assert manager.kinds() == ["pause", "rpc"]
+
+
 @pytest.mark.parametrize(
     "failure", [RuntimeError("socket gone"), asyncio.TimeoutError()]
 )

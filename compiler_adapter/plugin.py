@@ -106,10 +106,13 @@ def install() -> None:
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
 
-        def gather(value):
-            values = [None] * dist.get_world_size(group=group)
-            dist.all_gather_object(values, value, group=group)
-            return values
+        # The swap's own agreements gather over the ranks SGLang runs a
+        # control request on together -- the TP group, or the DP shard
+        # under local control broadcast -- which is the group SGLang
+        # gathers this RPC's reply over. Under pp>1 each stage runs the
+        # request in turn and SGLang folds the stages' verdicts, so a
+        # WORLD gather would wait on stages that have not received it.
+        gather = compat.control_all_gather()
 
         def bound(
             *,
@@ -121,18 +124,29 @@ def install() -> None:
             forward_sha256: str | None = None,
             stock_forward: bool = False,
         ):
-            _write_record(
-                output_dir / "control" / "rpc" / f"rank-{rank}.json",
-                {
-                    "schema_version": LAST_RPC_SCHEMA,
-                    "rank": rank,
-                    "pid": os.getpid(),
-                    "method": RPC_METHOD,
-                    "job": job,
-                    "attempt": attempt,
-                    "monotonic_ns": time.monotonic_ns(),
-                },
-            )
+            # A failure here still enters hot_reload, as its prepare-stage
+            # error: a rank that skipped the swap's gathers would leave its
+            # peers waiting in them.
+            pre_error = None
+            try:
+                _write_record(
+                    output_dir / "control" / "rpc" / f"rank-{rank}.json",
+                    {
+                        "schema_version": LAST_RPC_SCHEMA,
+                        "rank": rank,
+                        "pid": os.getpid(),
+                        "method": RPC_METHOD,
+                        "job": job,
+                        "attempt": attempt,
+                        "monotonic_ns": time.monotonic_ns(),
+                    },
+                )
+                # Under the in_place pause a launched forward may still be
+                # reading the weights; SGLang's own weight updates wait for
+                # it the same way before touching them.
+                scheduler.wait_for_launched_forward()
+            except Exception as caught:
+                pre_error = caught
             hot_reload(
                 scheduler,
                 job=job,
@@ -157,6 +171,7 @@ def install() -> None:
                 tp_rank=tp_rank,
                 attn_tp_rank=attn_tp_rank,
                 topology=topology,
+                pre_error=pre_error,
             )
 
         setattr(scheduler, RPC_METHOD, bound)
@@ -237,10 +252,6 @@ def install() -> None:
             return original(scheduler, recv_req, *args, **kwargs)
         error = None
         try:
-            # Under the in_place pause a launched forward may still be
-            # reading the weights; SGLang's own weight updates wait for it
-            # the same way before touching them.
-            scheduler.wait_for_launched_forward()
             getattr(scheduler, RPC_METHOD)(**(recv_req.parameters or {}))
         except Exception as caught:
             error = str(caught) or repr(caught)

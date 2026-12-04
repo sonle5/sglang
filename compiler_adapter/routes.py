@@ -246,11 +246,29 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                     )
                     status_code = 200 if ok else 409
                     left = _process_state_left(records)
-                    if left:
+                    # A rank already on its baseline swapped nothing.
+                    committed = [
+                        record
+                        for record in records
+                        if record.get("status") == "reloaded"
+                        and not record.get("baseline")
+                    ]
+                    mixed = not ok and bool(committed)
+                    if mixed:
+                        # Some ranks committed and the swap still failed:
+                        # under pp>1 each stage runs its own transaction in
+                        # turn, so an earlier stage can commit before a
+                        # later one refuses. No one forward serves.
+                        response["mixed_forward"] = sorted(
+                            str(record.get("rank")) for record in committed
+                        )
+                    if left or mixed:
                         # The undo could not return torch's flags or the
-                        # parameters the candidate's file moved, so the
-                        # previous forward is not what serves.
-                        response["process_state_left"] = left
+                        # parameters the candidate's file moved, or some
+                        # ranks kept the candidate: the previous forward is
+                        # not what serves.
+                        if left:
+                            response["process_state_left"] = left
                         response["untrusted"] = True
                         response["safe_to_resume"] = False
                         safe_to_resume = False

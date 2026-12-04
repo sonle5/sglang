@@ -77,6 +77,34 @@ def _request_gauges(scheduler) -> dict:
     }
 
 
+def _rank_reasons(status: dict, statuses) -> list[str]:
+    """Why ``status``'s rank cannot be told apart from its peers'.
+
+    The gather is SGLang's control gather, which spans the ranks that run
+    the request together (the TP group, or the DP shard under local control
+    broadcast), so a position in it is not the run-wide rank the files are
+    keyed by. What the group can check is that each rank reported one rank,
+    and no two the same.
+    """
+    rank = status.get("rank")
+    if not isinstance(rank, int) or isinstance(rank, bool):
+        return [f"reported rank {rank!r}, not a rank"]
+    same = sum(
+        1 for other in statuses if isinstance(other, dict) and other.get("rank") == rank
+    )
+    if same > 1:
+        return [f"rank {rank} reported by {same} group members"]
+    return []
+
+
+def _failure_key(status, index: int):
+    """The reported rank, which the route reads; the position otherwise."""
+    rank = status.get("rank") if isinstance(status, dict) else None
+    if isinstance(rank, int) and not isinstance(rank, bool):
+        return rank
+    return index
+
+
 def _recapture_group_failures(
     statuses,
     topology: dict,
@@ -96,8 +124,7 @@ def _recapture_group_failures(
             continue
         if status.get("schema_version") != RECAPTURE_SCHEMA:
             reasons.append("wrong recapture status schema")
-        if status.get("rank") != index:
-            reasons.append(f"reported rank {status.get('rank')!r}, expected {index}")
+        reasons.extend(_rank_reasons(status, statuses))
         if status.get("topology") != topology:
             reasons.append("topology differs from the boot contract")
         expected_roles = list(recapture_roles)
@@ -129,7 +156,7 @@ def _recapture_group_failures(
                 elif after[role] == before.get(role):
                     reasons.append(f"{role} graph was not replaced")
         if reasons:
-            failures[index] = "; ".join(reasons)
+            failures[_failure_key(status, index)] = "; ".join(reasons)
     return failures
 
 
@@ -156,8 +183,7 @@ def _transaction_group_failures(
             reasons.append("wrong transaction schema")
         if status.get("stage") != stage:
             reasons.append(f"reported stage {status.get('stage')!r}, expected {stage}")
-        if status.get("rank") != index:
-            reasons.append(f"reported rank {status.get('rank')!r}, expected {index}")
+        reasons.extend(_rank_reasons(status, statuses))
         if status.get("topology") != topology:
             reasons.append("topology differs from the boot contract")
         if status.get("recapture_roles") != list(recapture_roles):
@@ -178,5 +204,5 @@ def _transaction_group_failures(
         ):
             reasons.append("forward digest differs across ranks")
         if reasons:
-            failures[index] = "; ".join(reasons)
+            failures[_failure_key(status, index)] = "; ".join(reasons)
     return failures
