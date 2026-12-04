@@ -7,27 +7,30 @@ body:
   attributes:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
-      The agent reads the **GPU-hour budget**, **Start root**, **Hardware**, optional **Cluster** and optional **Lock** fields
-      when the session starts: each value goes on the first line under its heading. The session runs on the named Cluster,
+      The session's inputs come from this issue alone. The fixed parts read the **Launch command**, **Traffic**, **Hardware**,
+      **GPU-hour budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
+      the agent never writes them. The session runs on the named Cluster,
       else on the first connected cluster that serves the Hardware chip. A missing or invalid value fails the session start with a
-      message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the start root's, else the
-      supplied one, else it builds one) and the platform books the session's GPUs from it. The agent never merges: a person merges every pull request.
+      message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the supplied one, else it builds one)
+      and the platform books the session's GPUs from it. The agent never merges: a person merges every pull request.
 
 - type: textarea
   id: launch
   attributes:
-    label: Launch command or task row
-    description: The baseline's server launch command, or the nexus-compiler task row it comes from.
-    placeholder: "dsv41flash-mi355x-vs-b300"
+    label: Launch command
+    description: The baseline's SGLang server launch command, one command line.
+    placeholder: "python3 -m sglang.launch_server --model-path deepseek-ai/DeepSeek-V4-Flash --tp 4"
   validations:
     required: true
 
 - type: textarea
   id: traffic
   attributes:
-    label: Traffic and hardware
-    description: The scored traffic (input/output lengths, concurrency) and the GPUs (model, count).
-    placeholder: "ISL 8192 / OSL 1024, concurrency 64; 4x MI355X"
+    label: Traffic
+    description: "The scored traffic, an AgentX traces.jsonl, as two lines: its https URL and its sha256. Turn 0 fetches it and refuses on a sha256 mismatch."
+    placeholder: |
+      url: https://example.com/traces.jsonl
+      sha256: <64 hex>
   validations:
     required: true
 
@@ -77,19 +80,19 @@ body:
     required: false
 
 - type: input
-  id: start-root
+  id: engine-commit
   attributes:
-    label: Start root
-    description: The directory in the nexus-compiler pod that holds the baseline's lock.json, or where turn 0 writes the lock it takes.
-    placeholder: "/data/sc-run/start/dsv41flash-mi355x-vs-b300"
+    label: Engine commit
+    description: Optional. A full 40-hex commit on this fork that turn 0 builds as the engine. Leave empty to use main's HEAD.
+    placeholder: "<40 hex>"
   validations:
-    required: true
+    required: false
 
 - type: input
   id: lock
   attributes:
     label: Lock
-    description: Optional. A built lock.json in the nexus-compiler pod to reuse when the start root has none (nexus-compiler#525). Turn 0 refuses it, naming the field, unless every input it records is this session's. Leave empty and turn 0 builds the lock itself.
+    description: Optional. A built lock.json in the nexus-compiler pod to reuse (nexus-compiler#525). Turn 0 refuses it, naming the field, unless every input it records is this session's. Leave empty and turn 0 builds the lock itself.
     placeholder: "/data/sc-run/locks/dsv41flash-mi355x-vs-b300/lock.json"
   validations:
     required: false
