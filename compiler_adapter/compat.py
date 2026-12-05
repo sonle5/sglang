@@ -102,6 +102,30 @@ def require_admin(path):
     AUTH_LEVELS[path] = AuthLevel.ADMIN_FORCE
 
 
+def launch_layout():
+    from sglang.srt.arg_groups.model_override_base import (
+        model_config_of,
+        resolving_view,
+    )
+    from sglang.srt.entrypoints.engine import _calculate_rank_ranges
+    from sglang.srt.runtime_context import create_context, get_exec, use_context
+
+    return (
+        resolving_view,
+        model_config_of,
+        create_context,
+        use_context,
+        get_exec,
+        _calculate_rank_ranges,
+    )
+
+
+def kv_cache_dtype():
+    from sglang.srt.mem_cache.kv_cache_dtype import configure_kv_cache_dtype
+
+    return configure_kv_cache_dtype
+
+
 def fastapi():
     from fastapi import Body
     from fastapi.responses import ORJSONResponse
