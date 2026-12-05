@@ -56,11 +56,18 @@ def launch_layout_of(server_args) -> dict:
 
     ``world_size`` counts every rank, DP replicas included. ``gpus_per_node``
     is what the engine spawns on each node. ``kv_bytes_per_element`` is
-    ``None`` for ``kv_cache_dtype`` "auto", which takes the checkpoint's
-    dtype. The result is plain JSON.
+    ``None`` for ``kv_cache_dtype`` "auto", which SGLang resolves from the
+    model dtype or the quant config's FP8 at load; this function does not
+    read the quant config. The result is plain JSON.
     """
-    (resolving_view, model_config_of, create_context, use_context,
-     get_exec, calculate_rank_ranges) = compat.launch_layout()
+    (
+        resolving_view,
+        model_config_of,
+        create_context,
+        use_context,
+        get_exec,
+        calculate_rank_ranges,
+    ) = compat.launch_layout()
     view = resolving_view(server_args)
     layout = {name: getattr(view, name) for name in RESOLVED_FIELDS}
     sources = {name: "sglang resolving_view" for name in RESOLVED_FIELDS}
@@ -77,7 +84,8 @@ def launch_layout_of(server_args) -> dict:
             raise LayoutUnavailable(
                 "an elastic EP offset joiner spawns its ranks from the DP "
                 "controller's own span, not the engine's per-node split; "
-                "launch_layout_of does not answer its layout")
+                "launch_layout_of does not answer its layout"
+            )
         # The DP controller launches one tp*pp group per DP rank, unless
         # attention DP shards one group (launch_dp_schedulers).
         replicas = 1 if parallel.attn_dp_enabled else parallel.num_dp_ranks
@@ -89,20 +97,26 @@ def launch_layout_of(server_args) -> dict:
     if len(per_node) != 1 or per_node.pop() * parallel.nnodes != world_size:
         raise LayoutUnavailable(
             f"SGLang's per-node rank split does not tile world size "
-            f"{world_size} over {parallel.nnodes} node(s)")
+            f"{world_size} over {parallel.nnodes} node(s)"
+        )
     layout["world_size"] = world_size
     layout["gpus_per_node"] = world_size // parallel.nnodes
-    sources["world_size"] = (
-        "sglang parallel.launch_world_size x "
-        + ("1 (attention DP)" if parallel.attn_dp_enabled
-           else "parallel.num_dp_ranks (DP replicas)"))
+    sources["world_size"] = "sglang parallel.launch_world_size x " + (
+        "1 (attention DP)"
+        if parallel.attn_dp_enabled
+        else "parallel.num_dp_ranks (DP replicas)"
+    )
     sources["gpus_per_node"] = (
-        "sglang entrypoints.engine._calculate_rank_ranges per node x DP replicas")
+        "sglang entrypoints.engine._calculate_rank_ranges per node x DP replicas"
+    )
 
     if view.kv_cache_dtype == "auto":
         layout["kv_bytes_per_element"] = None
         sources["kv_bytes_per_element"] = (
-            "null: kv_cache_dtype auto is the checkpoint's dtype")
+            "null: kv_cache_dtype auto is not read here (SGLang picks the "
+            "model dtype or the quant config's FP8); the deployment states "
+            "the width"
+        )
     else:
         width, label = _kv_bytes(view, model_config_of(server_args).dtype)
         layout["kv_bytes_per_element"] = width
