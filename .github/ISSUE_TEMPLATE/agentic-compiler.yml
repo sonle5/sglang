@@ -8,11 +8,11 @@ body:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
       The session's inputs come from this issue alone. The fixed parts read the **Launch command**, **Traffic**, **Hardware**,
-      **GPU-hour budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
+      **GPUs**, **GPU-hour budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
       the agent never writes them. The session runs on the named Cluster,
       else on the first connected cluster that serves the Hardware chip. A missing or invalid value fails the session start with a
       message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the supplied one, else it builds one)
-      and the platform books the session's GPUs from it. The agent never merges: a person merges every pull request.
+      and the platform books the issue's GPUs. The agent never merges: a person merges every pull request.
 
 - type: textarea
   id: launch
@@ -51,6 +51,15 @@ body:
     placeholder: "mem1"
   validations:
     required: false
+
+- type: input
+  id: gpus
+  attributes:
+    label: GPUs
+    description: A whole number above 0. The GPUs the session's budget holds; turn 0 books exactly this many (on one or more hosts) and refuses any launch whose world size is larger, naming this number.
+    placeholder: "8"
+  validations:
+    required: true
 
 - type: input
   id: gpu-hours
