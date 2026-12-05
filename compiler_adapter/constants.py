@@ -43,13 +43,13 @@ WATCHDOG_SECONDS_ENV = "NEXUSPROF_ENGINE_CONTROL_WATCHDOG_SECONDS"
 RPC_METHOD = "nexusprof_hot_reload"
 
 
-SCHEDULER_PAUSE_RPC_METHOD = "nexusprof_pause_generation"
-
-
-SCHEDULER_CONTINUE_RPC_METHOD = "nexusprof_continue_generation"
-
-
-SCHEDULER_PAUSE_MODE = "in_place"
+# How the route pauses generation around a swap: SGLang's own
+# pause_generation, which every tokenizer worker routes and every DP leader
+# receives through SGLang's control plane. in_place holds running requests
+# where they are and resumes them on the new forward; every paused loop
+# still calls increment_scheduler_iterations, which the progress writer
+# hooks, so quiesce and prepare evidence keeps flowing.
+SWAP_PAUSE_MODE = "in_place"
 
 
 ROUTE = "/nexusprof/hot_reload"
@@ -65,9 +65,6 @@ _DEFAULT_HTTP_APP_PATH = "sglang.srt.entrypoints.http_server:app"
 
 
 REPLY_TIMEOUT_S = 600.0
-
-
-DRAIN_TIMEOUT_S = 300.0
 
 
 LAST_RPC_SCHEMA = "nexusprof.control_last_rpc.v1"
@@ -90,44 +87,6 @@ RECAPTURE_ROLES = (
     "target_verify",
     "target_prefill",
 )
-
-
-RELAY_SEND_TIMEOUT_S = 30.0
-
-
-# A relayed request waits out the owner's own deadline, plus room for the
-# drain and the bookkeeping around it. Reading REPLY_TIMEOUT_S here keeps the
-# two bounds from drifting apart: a relay that gave up earlier than the owner
-# would report "owner unreachable" for a swap that actually landed, and the
-# broker would blame a good digest and cold-reboot the engine.
-RELAY_RECEIVE_MARGIN_S = 120.0
-
-
-# How often a waiting relay re-checks that the owner still holds the
-# election. Short enough that a dead owner is noticed promptly, long enough
-# that the lock is not hammered for the length of a swap.
-RELAY_POLL_SLICE_S = 1.0
-
-
-# The scheduler DEALERs connect without ZMQ_IDENTITY, so a bound ROUTER sees
-# auto-generated ids and cannot address a peer it has never heard from. Each
-# rank-zero scheduler therefore announces its rank once at init, and the owner
-# refuses to send until every expected rank has announced.
-CONTROL_HELLO_PREFIX = "nexusprof-control-hello:"
-
-
-CONTROL_HELLO_TIMEOUT_S = 90.0
-
-
-CONTROL_POLL_SLICE_S = 1.0
-
-
-#: One poll slice that received nothing, as distinct from the deadline
-#: having passed. ``None`` already means the latter.
-_NOTHING_YET = object()
-
-
-CONTROL_RANKS_PARAMETER = "control_ranks"
 
 
 # A collective control RPC (flush_cache, and anything else ending in
@@ -176,19 +135,6 @@ PREPARE_TIMEOUT_S = 20.0
 PREPARE_POLL_S = 0.05
 
 
-# The only pause mode this route uses for a collective swap. In image
-# sha256:bc9c6e337f99 (a digest, not an SGLang commit), a single
-# TokenizerManager's pause_generation dispatches to the scheduler only when
-# the mode is not "abort"; abort therefore leaves each scheduler's on_idle
-# hook running, which is where this plugin publishes prepare and quiesce
-# evidence. Multi-tokenizer configurations bypass the tokenizer workers'
-# broadcast and pause schedulers directly.
-COLLECTIVE_SWAP_PAUSE_MODE = "abort"
-
-
-_PUBLISHING_PAUSE_MODES = frozenset({COLLECTIVE_SWAP_PAUSE_MODE})
-
-
 # What the route answers when a control RPC did not reach, or was not
 # answered by, every rank. Deliberately not 409: a 409 is the engine
 # declining one candidate, which the client is entitled to void on its own
@@ -198,10 +144,13 @@ _PUBLISHING_PAUSE_MODES = frozenset({COLLECTIVE_SWAP_PAUSE_MODE})
 UNTRUSTED_STATUS = 503
 
 
-OWNER_SCHEMA = "nexusprof.engine_control_owner.v1"
-
-
 _SCHEDULER_INIT_TARGET = "sglang.srt.managers.scheduler.Scheduler.__init__"
+
+
+# The swap travels as an ordinary SGLang control request. SGLang's own
+# handler only dispatches to its weight updater, so this hook routes
+# RPC_METHOD to the rank's bound method and leaves everything else alone.
+_HANDLE_RPC_TARGET = "sglang.srt.managers.scheduler.Scheduler.handle_rpc_request"
 
 
 _HTTP_SETUP_TARGET = "sglang.srt.entrypoints.http_server._setup_and_run_http_server"

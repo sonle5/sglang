@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 from . import compat
-from .channel import _announce_control_identity, _control_rank_matches
 from .constants import (
+    _HANDLE_RPC_TARGET,
     _HTTP_SETUP_TARGET,
     _INIT_ALL_CUDA_GRAPHS_TARGET,
     _SCHEDULER_INIT_TARGET,
@@ -21,9 +21,6 @@ from .constants import (
     MODULES_ENV,
     OUTPUT_DIR_ENV,
     RPC_METHOD,
-    SCHEDULER_CONTINUE_RPC_METHOD,
-    SCHEDULER_PAUSE_MODE,
-    SCHEDULER_PAUSE_RPC_METHOD,
 )
 from .forward import _around_init_all_cuda_graphs
 from .hot_reload import hot_reload
@@ -35,10 +32,12 @@ from .relay import (
 )
 from .routes import _mount_route
 from .topology import (
-    _control_rpc_fanout,
+    _published,
+    check_world,
     dp_leader_rank,
     engine_topology,
     global_dp_size,
+    global_rank,
     global_rank_count,
 )
 
@@ -63,6 +62,13 @@ def install() -> None:
     destination = os.environ.get(OUTPUT_DIR_ENV)
     if _installed or not (destination or os.environ.get(BANKED_ENV)):
         return
+    # A swapped-in forward is loaded from source the compiler rewrites in
+    # place; a cached .pyc beside it could be newer than an edit within
+    # the same second and serve the old code. Set here, before any
+    # candidate is imported, and inherited by every process this one
+    # spawns.
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    sys.dont_write_bytecode = True
 
     HookRegistry, HookType = compat.hooks()
 
@@ -87,11 +93,12 @@ def install() -> None:
             tokenizer_workers=get_serving().tokenizer_worker_num,
         )
         parallel = get_parallel()
-        world_group = getattr(scheduler, "world_group", None)
-        group = (
-            world_group.cpu_group if world_group is not None else scheduler.tp_cpu_group
-        )
-        rank = dist.get_rank(group=group)
+        group = _published(parallel, "world_group").cpu_group
+        world_rank = dist.get_rank(group=group)
+        check_world(parallel, world_rank, dist.get_world_size(group=group))
+        # Every file the route reads is keyed by this run-wide rank: two
+        # DP replicas each have a WORLD rank 0.
+        rank = global_rank(parallel, world_rank)
         leader_count = global_dp_size(parallel)
         if leader_count < 1:
             raise RuntimeError("global dp_size must be positive for engine control")
@@ -99,10 +106,13 @@ def install() -> None:
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
 
-        def gather(value):
-            values = [None] * dist.get_world_size(group=group)
-            dist.all_gather_object(values, value, group=group)
-            return values
+        # The swap's own agreements gather over the ranks SGLang runs a
+        # control request on together -- the TP group, or the DP shard
+        # under local control broadcast -- which is the group SGLang
+        # gathers this RPC's reply over. Under pp>1 each stage runs the
+        # request in turn and SGLang folds the stages' verdicts, so a
+        # WORLD gather would wait on stages that have not received it.
+        gather = compat.control_all_gather()
 
         def bound(
             *,
@@ -113,22 +123,30 @@ def install() -> None:
             forward: str | None = None,
             forward_sha256: str | None = None,
             stock_forward: bool = False,
-            control_rank: int | None = None,
-            control_ranks: list[int] | None = None,
         ):
-            _control_rank_matches(control_rank, rank, control_ranks)
-            _write_record(
-                output_dir / "control" / "rpc" / f"rank-{rank}.json",
-                {
-                    "schema_version": LAST_RPC_SCHEMA,
-                    "rank": rank,
-                    "pid": os.getpid(),
-                    "method": RPC_METHOD,
-                    "job": job,
-                    "attempt": attempt,
-                    "monotonic_ns": time.monotonic_ns(),
-                },
-            )
+            # A failure here still enters hot_reload, as its prepare-stage
+            # error: a rank that skipped the swap's gathers would leave its
+            # peers waiting in them.
+            pre_error = None
+            try:
+                _write_record(
+                    output_dir / "control" / "rpc" / f"rank-{rank}.json",
+                    {
+                        "schema_version": LAST_RPC_SCHEMA,
+                        "rank": rank,
+                        "pid": os.getpid(),
+                        "method": RPC_METHOD,
+                        "job": job,
+                        "attempt": attempt,
+                        "monotonic_ns": time.monotonic_ns(),
+                    },
+                )
+                # Under the in_place pause a launched forward may still be
+                # reading the weights; SGLang's own weight updates wait for
+                # it the same way before touching them.
+                scheduler.wait_for_launched_forward()
+            except Exception as caught:
+                pre_error = caught
             hot_reload(
                 scheduler,
                 job=job,
@@ -153,37 +171,10 @@ def install() -> None:
                 tp_rank=tp_rank,
                 attn_tp_rank=attn_tp_rank,
                 topology=topology,
-            )
-
-        def pause_scheduler_for_swap(
-            *,
-            control_rank: int | None = None,
-            control_ranks: list[int] | None = None,
-        ):
-            """Stop this scheduler at its next batch boundary."""
-            PauseGenerationReqInput = compat.pause_request()
-
-            _control_rank_matches(control_rank, rank, control_ranks)
-            scheduler.pause_generation(
-                PauseGenerationReqInput(mode=SCHEDULER_PAUSE_MODE)
-            )
-
-        def continue_scheduler_after_swap(
-            *,
-            control_rank: int | None = None,
-            control_ranks: list[int] | None = None,
-        ):
-            """Resume this scheduler after the swap or a safe refusal."""
-            ContinueGenerationReqInput = compat.continue_request()
-
-            _control_rank_matches(control_rank, rank, control_ranks)
-            scheduler.continue_generation(
-                ContinueGenerationReqInput(torch_empty_cache=False)
+                pre_error=pre_error,
             )
 
         setattr(scheduler, RPC_METHOD, bound)
-        setattr(scheduler, SCHEDULER_PAUSE_RPC_METHOD, pause_scheduler_for_swap)
-        setattr(scheduler, SCHEDULER_CONTINUE_RPC_METHOD, continue_scheduler_after_swap)
 
         # The watchdog reads this rank's counter from the file this writes,
         # instead of asking for it over a control RPC. Asking was the r22
@@ -193,10 +184,6 @@ def install() -> None:
         install_forward_progress_writer(
             scheduler, output_dir=output_dir, rank=rank, pid=os.getpid()
         )
-        # Announce last: the owner's ROUTER can only address a peer it has
-        # heard from, and the methods above must exist before the first
-        # addressed request can arrive.
-        _announce_control_identity(scheduler, rank=rank)
         return None
 
     def after_tokenizer_worker_init(
@@ -209,12 +196,9 @@ def install() -> None:
             parallel = get_parallel()
             _mount_route(
                 app,
-                port_args,
                 output_dir,
                 global_rank_count(parallel),
                 leaders=global_dp_size(parallel),
-                tokenizers=get_serving().tokenizer_worker_num,
-                control_fanout=_control_rpc_fanout(parallel),
             )
         return None
 
@@ -222,7 +206,6 @@ def install() -> None:
         app = compat.http_app()
         get_parallel, get_serving = compat.runtime_context()
 
-        port_args = args[3] if len(args) > 3 else kwargs["port_args"]
         if get_serving().tokenizer_worker_num > 1:
             # Refuse here, where it can be known. This process owns the
             # HTTP app, so the tokenizer worker module is importable and
@@ -249,16 +232,37 @@ def install() -> None:
             parallel = get_parallel()
             _mount_route(
                 app,
-                port_args,
                 output_dir,
                 global_rank_count(parallel),
                 leaders=global_dp_size(parallel),
-                tokenizers=1,
-                control_fanout=_control_rpc_fanout(parallel),
             )
         return None
 
+    def around_handle_rpc_request(original, scheduler, recv_req, *args, **kwargs):
+        """Run the swap as an ordinary SGLang control request.
+
+        SGLang's own ``handle_rpc_request`` calls ``RPC_METHODS`` on the
+        weight updater; the swap lives on the scheduler, so this answers
+        for its one method in the same shape -- every rank runs it, the
+        errors are gathered across the control group, and one merged
+        ``RpcReqOutput`` goes back -- and hands every other method to
+        SGLang untouched.
+        """
+        if recv_req.method != RPC_METHOD:
+            return original(scheduler, recv_req, *args, **kwargs)
+        error = None
+        try:
+            getattr(scheduler, RPC_METHOD)(**(recv_req.parameters or {}))
+        except Exception as caught:
+            error = str(caught) or repr(caught)
+        errors = compat.control_all_gather()(error)
+        errors = [item for item in dict.fromkeys(errors) if item is not None]
+        return compat.rpc_output()(success=not errors, message="; ".join(errors))
+
     HookRegistry.register(_SCHEDULER_INIT_TARGET, after_scheduler_init, HookType.AFTER)
+    HookRegistry.register(
+        _HANDLE_RPC_TARGET, around_handle_rpc_request, HookType.AROUND
+    )
     HookRegistry.register(_HTTP_SETUP_TARGET, before_http_setup, HookType.BEFORE)
     # Hook the class this tree actually builds, where it is knowable.
     # install() runs in every process, including schedulers that never
