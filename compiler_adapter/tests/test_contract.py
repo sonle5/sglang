@@ -315,7 +315,20 @@ class _TokenizerManager:
         self.record_extra = {}
         self.forward_ct = 0
         self.paused = False
+        # SGLang starts handle_loop on a worker's first request, and under
+        # tokenizer_worker_num > 1 only handle_loop answers a pause or a
+        # continue. A worker that has served no request has no loop.
+        self.event_loop = None
         self._progress()
+
+    def auto_create_handle_loop(self):
+        self.event_loop = asyncio.get_running_loop()
+
+    async def _through_router(self):
+        if self.event_loop is None:
+            # No handle_loop reads the router's broadcast: SGLang's future
+            # is never resolved.
+            await asyncio.get_running_loop().create_future()
 
     def _progress(self):
         for rank in range(self.ranks):
@@ -335,11 +348,13 @@ class _TokenizerManager:
 
     async def pause_generation(self, request):
         self.calls.append(("pause", request))
+        await self._through_router()
         self.paused = True
         self._progress()
 
     async def continue_generation(self, request):
         self.calls.append(("continue", request))
+        await self._through_router()
         self.paused = False
         self.forward_ct += 1
         self._progress()
@@ -715,6 +730,20 @@ def test_a_pause_without_an_answer_is_untrusted_not_a_refusal(engine, failure):
     assert "pause_generation got no answer" in body["error"]
     assert body["resumed"] is True
     assert manager.kinds() == ["pause", "continue"]
+
+
+def test_a_worker_that_served_no_request_still_reloads(engine, monkeypatch):
+    # sglang#25 measure-d30: both warmups landed on one tokenizer worker,
+    # and the reload reached the other, whose pause waited out the
+    # deadline. The route starts SGLang's handle_loop itself.
+    monkeypatch.setattr(routes, "REPLY_TIMEOUT_S", 2)
+    manager = engine.tokenizer_manager
+    assert manager.event_loop is None
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == 200, body
+    assert body["resumed"] is True
+    assert manager.kinds() == ["pause", "rpc", "continue"]
 
 
 def test_every_tokenizer_worker_mounts_the_same_route(engine, tmp_path):

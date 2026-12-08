@@ -117,6 +117,10 @@ USED = [
     ),
     ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.pause_generation"),
     ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.continue_generation"),
+    (
+        "sglang.srt.managers.tokenizer_manager",
+        "TokenizerManager.auto_create_handle_loop",
+    ),
     ("sglang.srt.managers.scheduler", "Scheduler.wait_for_launched_forward"),
     ("sglang.srt.managers.scheduler", "Scheduler.increment_scheduler_iterations"),
     (

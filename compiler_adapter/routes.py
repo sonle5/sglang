@@ -154,6 +154,12 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                 # cold boot.
                 if _held_path(output_dir).exists():
                     held_before = paused_ranks(output_dir, range(ranks))
+                # Under tokenizer_worker_num > 1, SGLang answers a pause
+                # and a continue only from this worker's handle_loop, which
+                # it starts on the worker's first request, not on these
+                # two. A worker that has served no request would wait out
+                # the deadline; SGLang's other control calls start it so.
+                tokenizer_manager.auto_create_handle_loop()
                 pause_sent = True
                 # SGLang's own pause, in place: every scheduler stops at
                 # its next batch boundary and holds its requests, which
