@@ -20,6 +20,8 @@ import signal
 import threading
 import time
 import traceback
+from array import array
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -116,6 +118,7 @@ class LoadBalanceMethod(Enum):
     FOLLOW_BOOTSTRAP_ROOM = auto()
     TOTAL_REQUESTS = auto()
     TOTAL_TOKENS = auto()
+    PREFIX_AFFINITY = auto()
 
     @classmethod
     def from_str(cls, method: str):
@@ -162,6 +165,62 @@ class DPBudget:
         return target_rank
 
 
+class PrefixAffinityIndex:
+    """Which DP rank last received each token-block prefix.
+
+    A follow-up turn of a multi-turn conversation shares its whole history with
+    the previous turn; sending it to the rank that holds that history in its
+    radix cache turns a re-prefill of the history into a cache hit. Prefixes
+    are chained hashes of fixed-size token blocks, kept in a bounded LRU.
+    """
+
+    def __init__(self, block_size: int, capacity: int):
+        self.block_size = max(1, block_size)
+        self.capacity = max(1, capacity)
+        self._owner: "OrderedDict[int, int]" = OrderedDict()
+
+    def block_hashes(self, input_ids) -> list[int]:
+        bs = self.block_size
+        n = len(input_ids) // bs
+        if n == 0:
+            return []
+        if not isinstance(input_ids, array) or input_ids.typecode != "q":
+            input_ids = array("q", input_ids)
+        raw = input_ids.tobytes()
+        step = bs * input_ids.itemsize
+        blocks = (raw[i * step : (i + 1) * step] for i in range(n))
+        hashes = []
+        h = 0
+        for block in blocks:
+            h = hash((h, block))
+            hashes.append(h)
+        return hashes
+
+    def match(self, hashes: list[int]) -> tuple[int, int]:
+        """(bitmask of ranks holding the longest matched prefix, matched blocks)."""
+        owner = self._owner
+        lo, hi = 0, len(hashes)
+        # Prefixes are inserted whole, so presence is (near) monotone: binary search.
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if hashes[mid - 1] in owner:
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo == 0:
+            return 0, 0
+        return owner[hashes[lo - 1]], lo
+
+    def insert(self, hashes: list[int], rank: int) -> None:
+        owner = self._owner
+        bit = 1 << rank
+        for h in hashes:
+            owner[h] = owner.get(h, 0) | bit
+            owner.move_to_end(h)
+        while len(owner) > self.capacity:
+            owner.popitem(last=False)
+
+
 class DataParallelController:
     """A controller that dispatches requests to multiple data parallel workers."""
 
@@ -203,12 +262,20 @@ class DataParallelController:
             LoadBalanceMethod.FOLLOW_BOOTSTRAP_ROOM: self.follow_bootstrap_room_scheduler,
             LoadBalanceMethod.TOTAL_REQUESTS: self.total_requests_scheduler,
             LoadBalanceMethod.TOTAL_TOKENS: self.total_tokens_scheduler,
+            LoadBalanceMethod.PREFIX_AFFINITY: self.prefix_affinity_scheduler,
         }
         self.dispatching = dispatch_lookup[self.load_balance_method]
         self.refresh_load_budget_on_dispatch = self.load_balance_method in (
             LoadBalanceMethod.TOTAL_REQUESTS,
             LoadBalanceMethod.TOTAL_TOKENS,
+            LoadBalanceMethod.PREFIX_AFFINITY,
         )
+        self.prefix_index = PrefixAffinityIndex(
+            block_size=envs.SGLANG_DP_PREFIX_AFFINITY_BLOCK.get(),
+            capacity=envs.SGLANG_DP_PREFIX_AFFINITY_CAPACITY.get(),
+        )
+        self.prefix_affinity_min_blocks = envs.SGLANG_DP_PREFIX_AFFINITY_MIN_BLOCKS.get()
+        self.prefix_affinity_slack = envs.SGLANG_DP_PREFIX_AFFINITY_SLACK.get()
 
         parallel = get_parallel()
         self.launch_dp_size: int = parallel.num_dp_ranks
@@ -989,6 +1056,33 @@ class DataParallelController:
             LoadBalanceMethod.TOTAL_TOKENS, estimated_tokens=estimated_tokens
         )
         sock_send(self.workers[self._redirect_if_draining(target_worker)], req)
+
+    def prefix_affinity_scheduler(self, req: Req):
+        if self.maybe_external_dp_rank_routing(req):
+            return
+        input_ids = req.input_ids
+        hashes = (
+            self.prefix_index.block_hashes(input_ids) if input_ids is not None else []
+        )
+        budget = self.dp_budget
+        mask, matched = self.prefix_index.match(hashes)
+        routable = self._routable_workers()
+        target = None
+        if mask and matched >= self.prefix_affinity_min_blocks:
+            owners = [r for r in routable if mask >> r & 1]
+            if owners:
+                least = min(budget.total_requests[r] for r in routable)
+                best = min(owners, key=lambda r: budget.total_requests[r])
+                if budget.total_requests[best] - least <= self.prefix_affinity_slack:
+                    target = best
+                    budget.total_requests[best] += 1
+        if target is None:
+            target = self._redirect_if_draining(
+                budget.dispatch(LoadBalanceMethod.TOTAL_REQUESTS)
+            )
+        if hashes:
+            self.prefix_index.insert(hashes, target)
+        sock_send(self.workers[target], req)
 
     def _redirect_if_draining(self, slot: int) -> int:
         """Move a pick from the full worker set off a draining slot, round-robin."""
