@@ -285,7 +285,7 @@ class _Stub:
     """Stands in for the watchdog, which needs an engine."""
 
     def __init__(self, *args, **kwargs):
-        pass
+        self.kwargs = kwargs
 
     def start(self):
         pass
@@ -298,6 +298,10 @@ class _Stub:
 
 
 ADMIN_FORCE = "admin_force"
+SHORT_DEADLINE_S = 2
+# Longer than SHORT_DEADLINE_S: a stub that sleeps this long is a control
+# call that never answers within the route's deadline.
+NEVER_S = 6
 
 
 class _TokenizerManager:
@@ -414,6 +418,9 @@ def engine(tmp_path, monkeypatch):
     }
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
+    # A control call that never answers fails its test here instead of
+    # hanging the suite for the production deadline.
+    monkeypatch.setattr(routes, "REPLY_TIMEOUT_S", SHORT_DEADLINE_S)
     monkeypatch.setattr(routes, "_ForwardWatchdog", _Stub)
     # The file checks have their own tests; here every rank is stopped and
     # prepared, so the route goes on to the swap.
@@ -732,11 +739,10 @@ def test_a_pause_without_an_answer_is_untrusted_not_a_refusal(engine, failure):
     assert manager.kinds() == ["pause", "continue"]
 
 
-def test_a_worker_that_served_no_request_still_reloads(engine, monkeypatch):
+def test_a_worker_that_served_no_request_still_reloads(engine):
     # sglang#25 measure-d30: both warmups landed on one tokenizer worker,
     # and the reload reached the other, whose pause waited out the
     # deadline. The route starts SGLang's handle_loop itself.
-    monkeypatch.setattr(routes, "REPLY_TIMEOUT_S", 2)
     manager = engine.tokenizer_manager
     assert manager.event_loop is None
     answer = _post(engine.app, {"job": "j", "stock_forward": True})
@@ -755,6 +761,9 @@ def test_every_tokenizer_worker_mounts_the_same_route(engine, tmp_path):
     second = FastAPI()
     _mount(second, tmp_path, 1)
     for app in (engine.app, second):
+        # Each worker is its own process with its own TokenizerManager,
+        # which has served no request: each app starts its own loop.
+        engine.tokenizer_manager.event_loop = None
         answer = _post(app, {"job": "j", "stock_forward": True})
         assert answer.status_code == 200, answer.json()
     assert engine.tokenizer_manager.kinds() == ["pause", "rpc", "continue"] * 2
@@ -776,3 +785,76 @@ def test_a_load_whose_undo_left_torch_state_is_not_a_refusal():
         "1": ["parameter layout: 1 moved (w)"]
     }
     assert routes._process_state_left(records[:1]) == {}
+
+
+def _post_timed(app, body):
+    import time
+
+    started = time.monotonic()
+    answer = _post(app, body)
+    return answer, time.monotonic() - started
+
+
+def test_a_pause_that_never_answers_is_bounded(engine, monkeypatch):
+    # SGLang's pause has no deadline of its own; the route's is all that
+    # stops a lost reply from holding the worker and the engine lock.
+    monkeypatch.setattr(routes, "REPLY_TIMEOUT_S", 0.2)
+    manager = engine.tokenizer_manager
+
+    async def never(request):
+        manager.calls.append(("pause", request))
+        await asyncio.sleep(NEVER_S)
+
+    manager.pause_generation = never
+    answer, seconds = _post_timed(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert seconds < NEVER_S / 3, body
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert "pause_generation got no answer" in body["error"]
+    assert "TimeoutError" in body["error"]
+    assert manager.kinds() == ["pause", "continue"]
+
+
+def test_a_continue_that_never_answers_is_bounded(engine, monkeypatch):
+    monkeypatch.setattr(routes, "REPLY_TIMEOUT_S", 0.2)
+    manager = engine.tokenizer_manager
+
+    async def never(request):
+        manager.calls.append(("continue", request))
+        await asyncio.sleep(NEVER_S)
+
+    manager.continue_generation = never
+    answer, seconds = _post_timed(engine.app, {"job": "j", "stock_forward": True})
+    body = answer.json()
+    assert seconds < NEVER_S / 3, body
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["resumed"] is False and body["untrusted"] is True
+    assert "TimeoutError" in body["resume_error"]
+    assert manager.kinds() == ["pause", "rpc", "continue"]
+
+
+def test_other_workers_watchdogs_skip_while_an_attempt_holds_the_lock(
+    engine, monkeypatch
+):
+    # Each worker's watchdog is busy exactly while some worker's attempt
+    # holds the engine lock, so a reload is never read as a hang.
+    made = []
+
+    def watchdog(*args, **kwargs):
+        made.append(_Stub(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(routes, "_ForwardWatchdog", watchdog)
+    manager = engine.tokenizer_manager
+    pause = manager.pause_generation
+    during = []
+
+    async def pause_and_look(request):
+        during.append(made[0].kwargs["busy"]())
+        await pause(request)
+
+    manager.pause_generation = pause_and_look
+    answer = _post(engine.app, {"job": "j", "stock_forward": True})
+    assert answer.status_code == 200, answer.json()
+    assert during == [True]
+    assert made[0].kwargs["busy"]() is False

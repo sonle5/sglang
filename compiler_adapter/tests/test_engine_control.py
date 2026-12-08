@@ -624,6 +624,41 @@ def test_a_failed_wait_still_enters_the_swap_s_gathers(tmp_path):
     assert str(call["pre_error"]) == "launched forward failed"
 
 
+def test_an_error_before_the_swap_fails_prepare_and_swaps_nothing(tmp_path):
+    # hot_reload is where a pre_error takes effect: the prepare gather
+    # carries it to every rank, and nothing is installed.
+    scheduler = _scheduler([])
+    model = scheduler.tp_worker.model_runner.model
+    stages = []
+
+    def gather(value):
+        stages.append((value["stage"], value["error"]))
+        return [value]
+
+    with pytest.raises(RuntimeError, match="prepare failed"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="j",
+            gather=gather,
+            stock_forward=True,
+            pre_error=RuntimeError("launched forward failed"),
+        )
+    assert stages == [("prepare", repr(RuntimeError("launched forward failed")))]
+    assert "forward" not in vars(model)
+
+
+def test_an_error_before_a_baseline_restore_is_raised_not_reloaded(tmp_path):
+    # A restore of an engine already on its baseline enters no gather, so
+    # the pre_error is raised as it is; it is never written as reloaded.
+    scheduler = _scheduler([])
+    failure = RuntimeError("launched forward failed")
+    with pytest.raises(RuntimeError) as raised:
+        _reload(scheduler, tmp_path, job="r", restore=True, pre_error=failure)
+    assert raised.value is failure
+    assert not (tmp_path / "r" / "a1" / "rank-0.json").exists()
+
+
 def _status(rank):
     return {
         "schema_version": records.TRANSACTION_SCHEMA,
