@@ -274,7 +274,9 @@ class DataParallelController:
             block_size=envs.SGLANG_DP_PREFIX_AFFINITY_BLOCK.get(),
             capacity=envs.SGLANG_DP_PREFIX_AFFINITY_CAPACITY.get(),
         )
-        self.prefix_affinity_min_blocks = envs.SGLANG_DP_PREFIX_AFFINITY_MIN_BLOCKS.get()
+        self.prefix_affinity_min_blocks = (
+            envs.SGLANG_DP_PREFIX_AFFINITY_MIN_BLOCKS.get()
+        )
         self.prefix_affinity_slack = envs.SGLANG_DP_PREFIX_AFFINITY_SLACK.get()
 
         parallel = get_parallel()
