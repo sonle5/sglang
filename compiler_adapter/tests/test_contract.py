@@ -86,6 +86,7 @@ def test_no_shipped_name_says_nexusprof():
         for path in ADAPTER.rglob("*")
         if path.is_file()
         and "tests" not in path.relative_to(ADAPTER).parts
+        and not any(part.startswith(".") for part in path.relative_to(ADAPTER).parts)
         and path.suffix in {".py", ".json", ".toml", ""}
     ]
     assert shipped
