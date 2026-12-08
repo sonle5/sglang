@@ -69,6 +69,7 @@ def hot_reload(
     stop_pid: int | None = None,
     stop_deadline_seconds: float = DEFAULT_STOP_DEADLINE_S,
     topology: dict | None = None,
+    pre_error: BaseException | None = None,
     _write: Callable[[object, dict], None] | None = None,
     _alive: Callable[[], bool] | None = None,
     _escalate: Callable[[], None] | None = None,
@@ -86,6 +87,11 @@ def hot_reload(
     forward back. A failed recapture writes its record before it stops,
     and the stop is confirmed rather than assumed; see
     :func:`_stop_confirmed`.
+
+    ``pre_error`` is a failure from before this call (the RPC record, the
+    wait for the launched forward). It fails the prepare stage through the
+    same gathers as any other refusal, so this rank's peers are never left
+    waiting in a gather it skipped.
     """
     record = {
         "schema_version": SCHEMA_VERSION,
@@ -113,6 +119,8 @@ def hot_reload(
         # Nothing was swapped since boot, so the engine already serves its
         # baseline. Every rank decides alike from its own model, so no rank
         # enters a collective the others skip.
+        if pre_error is not None:
+            raise pre_error
         record.update(
             status="reloaded",
             restore=True,
@@ -178,6 +186,8 @@ def hot_reload(
 
     roles = ()
     try:
+        if pre_error is not None:
+            raise pre_error
         roles = _resolve_recapture_roles(scheduler, recapture_roles)
         record["recapture_roles"] = list(roles)
         if (forward is not None or stock_forward) and not allowed:

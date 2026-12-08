@@ -6,6 +6,7 @@ the retained DSv4.1 identity forward (dsv41_r40), and the DSpark DP2 records
 are the alpha A2 run's own rank files.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ from compiler_adapter import (
     plugin,
     progress,
     records,
+    relay,
 )
 from compiler_adapter import request as request_module
 from compiler_adapter import topology as topology_module
@@ -170,8 +172,24 @@ def _scheduler(calls, *, speculative=False):
     return scheduler
 
 
+def _world(width=1, rank=0, first_rank=0, dp_ranks=1) -> dict:
+    """What this fork's SGLang publishes about the WORLD a scheduler
+    joined: ``launch_world_size``/``launch_world_rank``, the WORLD group,
+    ``num_dp_ranks`` and the groups engine control reads its leader from."""
+    group = SimpleNamespace(first_rank=first_rank)
+    return {
+        "launch_world_size": width,
+        "launch_world_rank": rank,
+        "num_dp_ranks": dp_ranks,
+        "world_group": SimpleNamespace(cpu_group=object()),
+        "tp_group": group,
+        "attn_tp_group": group,
+    }
+
+
 def _a2_parallel():
     return SimpleNamespace(
+        **_world(width=2, dp_ranks=2),
         tp_size=2,
         attn_tp_size=1,
         attn_dp_size=2,
@@ -356,7 +374,6 @@ def test_a_speculative_engine_recaptures_its_target_graphs_like_the_a2_ranks(
     counts = (
         "global_rank_count",
         "global_dp_size",
-        "control_rpc_fanout",
         "tokenizer_worker_num",
         "attn_dp_size",
         "tp_size",
@@ -367,6 +384,9 @@ def test_a_speculative_engine_recaptures_its_target_graphs_like_the_a2_ranks(
     }
     assert topology["speculative"] is True
     assert topology["kind"] == "colocated_attention_dp"
+    # SGLang's control plane reaches every leader; the adapter no longer
+    # counts RPC roots of its own.
+    assert "control_rpc_fanout" not in topology
 
     record = _reload(
         scheduler,
@@ -508,8 +528,16 @@ def test_the_route_reads_a_forward_a_stock_forward_and_a_restore():
     )
 
 
-def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
-    """install() registers the hook that binds the RPC on each scheduler."""
+def control_gather(value):
+    """Stands in for SGLang's control_request_all_gather_object."""
+    return [value]
+
+
+def _scheduler_hook(tmp_path, published=None, wait=None):
+    """Run install()'s scheduler hook on a one-rank WORLD whose parallel
+    context publishes ``published`` (by default that same WORLD); returns
+    the hot_reload calls of one forward RPC."""
+    published = _world() if published is None else published
     hooks, reloads = {}, []
     registry = SimpleNamespace(
         register=lambda target, hook, kind: hooks.setdefault(target, hook)
@@ -525,18 +553,24 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
         "sglang.srt.plugins": ModuleType("sglang.srt.plugins"),
         "sglang.srt.plugins.hook_registry": SimpleNamespace(
             HookRegistry=registry,
-            HookType=SimpleNamespace(AFTER="after", BEFORE="before"),
+            HookType=SimpleNamespace(AFTER="after", BEFORE="before", AROUND="around"),
         ),
         "sglang.srt.runtime_context": SimpleNamespace(
             get_parallel=lambda: SimpleNamespace(
-                tp_size=1,
-                attn_tp_size=1,
-                attn_dp_size=1,
-                dp_size=1,
-                pp_size=1,
-                nnodes=1,
+                **{
+                    "tp_size": 1,
+                    "attn_tp_size": 1,
+                    "attn_dp_size": 1,
+                    "dp_size": 1,
+                    "pp_size": 1,
+                    "nnodes": 1,
+                    **published,
+                }
             ),
             get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
+        ),
+        "sglang.srt.distributed.communication_op": SimpleNamespace(
+            control_request_all_gather_object=control_gather
         ),
     }
     scheduler = _scheduler([])
@@ -544,13 +578,11 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
     scheduler.forward_ct = 0
     scheduler.run_batch = lambda batch: batch
     scheduler.on_idle = lambda: None
+    scheduler.wait_for_launched_forward = wait or (lambda: None)
     with (
         patch.dict(sys.modules, modules),
         patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}),
         patch.object(plugin, "_installed", False),
-        patch.object(
-            plugin, "_announce_control_identity", lambda *args, **kwargs: None
-        ),
         patch.object(
             plugin, "hot_reload", lambda *args, **kwargs: reloads.append(kwargs)
         ),
@@ -560,11 +592,222 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
         getattr(scheduler, constants.RPC_METHOD)(
             job="null-1", attempt="a1", stock_forward=True
         )
+    return reloads
 
-    [call] = reloads
+
+def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
+    """install() registers the hook that binds the RPC on each scheduler."""
+    [call] = _scheduler_hook(tmp_path)
     assert call["stock_forward"] is True
     assert call["job"] == "null-1"
+    assert call["pre_error"] is None
     assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
+
+
+def test_the_swap_agrees_over_sglang_s_control_gather_not_world(tmp_path):
+    # Under pp>1 SGLang runs a control request one stage at a time and
+    # folds the stages' verdicts; a WORLD gather would wait on stages that
+    # have not received it. The swap's agreements use the gather SGLang
+    # merges this RPC's reply over.
+    [call] = _scheduler_hook(tmp_path)
+    assert call["gather"] is control_gather
+
+
+def test_a_failed_wait_still_enters_the_swap_s_gathers(tmp_path):
+    # A rank that raised before hot_reload and went straight to the reply
+    # gather would leave its peers in the prepare gather; its error is the
+    # prepare stage's instead.
+    def wait():
+        raise RuntimeError("launched forward failed")
+
+    [call] = _scheduler_hook(tmp_path, wait=wait)
+    assert str(call["pre_error"]) == "launched forward failed"
+
+
+def test_an_error_before_the_swap_fails_prepare_and_swaps_nothing(tmp_path):
+    # hot_reload is where a pre_error takes effect: the prepare gather
+    # carries it to every rank, and nothing is installed.
+    scheduler = _scheduler([])
+    model = scheduler.tp_worker.model_runner.model
+    stages = []
+
+    def gather(value):
+        stages.append((value["stage"], value["error"]))
+        return [value]
+
+    with pytest.raises(RuntimeError, match="prepare failed"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="j",
+            gather=gather,
+            stock_forward=True,
+            pre_error=RuntimeError("launched forward failed"),
+        )
+    assert stages == [("prepare", repr(RuntimeError("launched forward failed")))]
+    assert "forward" not in vars(model)
+
+
+def test_an_error_before_a_baseline_restore_is_raised_not_reloaded(tmp_path):
+    # A restore of an engine already on its baseline enters no gather, so
+    # the pre_error is raised as it is; it is never written as reloaded.
+    scheduler = _scheduler([])
+    failure = RuntimeError("launched forward failed")
+    with pytest.raises(RuntimeError) as raised:
+        _reload(scheduler, tmp_path, job="r", restore=True, pre_error=failure)
+    assert raised.value is failure
+    assert not (tmp_path / "r" / "a1" / "rank-0.json").exists()
+
+
+def _status(rank):
+    return {
+        "schema_version": records.TRANSACTION_SCHEMA,
+        "stage": "prepare",
+        "rank": rank,
+        "topology": {"kind": "single_rank"},
+        "recapture_roles": [],
+        "leader_count": 2,
+    }
+
+
+def test_the_group_accepts_run_wide_ranks_from_a_dp_replica(tmp_path):
+    # dp_size=2 without attention DP: replica 1's TP group holds run-wide
+    # ranks 2 and 3, which are positions 0 and 1 of the control gather.
+    statuses = [_status(2), _status(3)]
+    assert (
+        records._transaction_group_failures(
+            statuses,
+            stage="prepare",
+            topology={"kind": "single_rank"},
+            leader_count=2,
+        )
+        == {}
+    )
+
+
+def test_the_group_refuses_two_members_reporting_one_rank(tmp_path):
+    failures = records._transaction_group_failures(
+        [_status(2), _status(2)],
+        stage="prepare",
+        topology={"kind": "single_rank"},
+        leader_count=2,
+    )
+    assert failures == {2: "rank 2 reported by 2 group members"}
+
+
+def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
+    """install()'s handle_rpc_request hook, on a scheduler whose RPC method
+    is bound, with SGLang's control gather replaced by ``gathered``."""
+    hooks, waits, sent = {}, [], []
+    registry = SimpleNamespace(
+        register=lambda target, hook, kind: hooks.setdefault(target, hook)
+    )
+    parallel = parallel or SimpleNamespace(
+        tp_size=1, attn_tp_size=1, attn_dp_size=1, dp_size=1, pp_size=1, **_world()
+    )
+    distributed = ModuleType("torch.distributed")
+    distributed.get_world_size = lambda *, group: parallel.launch_world_size
+    distributed.get_rank = lambda *, group: parallel.launch_world_rank
+    torch = ModuleType("torch")
+    torch.distributed = distributed
+
+    def gather(error):
+        sent.append(error)
+        return gathered(error)
+
+    modules = {
+        "torch": torch,
+        "torch.distributed": distributed,
+        "sglang.srt.plugins": ModuleType("sglang.srt.plugins"),
+        "sglang.srt.plugins.hook_registry": SimpleNamespace(
+            HookRegistry=registry,
+            HookType=SimpleNamespace(AFTER="after", BEFORE="before", AROUND="around"),
+        ),
+        "sglang.srt.runtime_context": SimpleNamespace(
+            get_parallel=lambda: parallel,
+            get_serving=lambda: SimpleNamespace(tokenizer_worker_num=1),
+        ),
+        "sglang.srt.distributed.communication_op": SimpleNamespace(
+            control_request_all_gather_object=gather
+        ),
+        "sglang.srt.managers.io_struct": SimpleNamespace(RpcReqOutput=SimpleNamespace),
+    }
+    scheduler = _scheduler([])
+    scheduler.tp_cpu_group = object()
+    scheduler.forward_ct = 0
+    scheduler.run_batch = lambda batch: batch
+    scheduler.on_idle = lambda: None
+    scheduler.wait_for_launched_forward = lambda: waits.append(True)
+    with (
+        patch.dict(sys.modules, modules),
+        patch.dict(os.environ, {constants.OUTPUT_DIR_ENV: str(tmp_path)}),
+        patch.object(plugin, "_installed", False),
+        patch.object(plugin, "hot_reload", reload or (lambda *args, **kwargs: None)),
+    ):
+        plugin.install()
+        hooks[constants._SCHEDULER_INIT_TARGET](None, scheduler)
+        hook = hooks[constants._HANDLE_RPC_TARGET]
+
+        def call(method, parameters):
+            request = SimpleNamespace(method=method, parameters=parameters)
+            return hook(lambda *args: ("sglang", args), scheduler, request)
+
+        yield SimpleNamespace(call=call, waits=waits, sent=sent, scheduler=scheduler)
+
+
+def test_the_rpc_hook_runs_the_swap_and_gathers_every_ranks_answer(tmp_path):
+    reloads = []
+    for hook in _rpc_hook(
+        tmp_path,
+        gathered=lambda error: [error, None],
+        reload=lambda *args, **kwargs: reloads.append(kwargs),
+    ):
+        reply = hook.call(
+            constants.RPC_METHOD, {"job": "j", "attempt": "a", "stock_forward": True}
+        )
+    assert reply.success is True and reply.message == ""
+    assert hook.waits == [True]
+    assert hook.sent == [None]
+    [call] = reloads
+    assert (call["job"], call["attempt"], call["stock_forward"]) == ("j", "a", True)
+
+
+def test_the_rpc_hook_merges_errors_from_every_leader(tmp_path):
+    # Under --enable-dp-attention-local-control-broadcast SGLang sends the
+    # request to every DP leader itself; each rank's error comes back
+    # through the control gather, deduplicated, and nothing here counts
+    # leaders or addresses ranks.
+    def boom(*args, **kwargs):
+        raise RuntimeError("rank 0 failed")
+
+    parallel = SimpleNamespace(
+        tp_size=2,
+        attn_tp_size=1,
+        attn_dp_size=2,
+        dp_size=1,
+        pp_size=1,
+        attn_dp_rank=0,
+        enable_dp_attention_local_control_broadcast=True,
+        **_world(width=2),
+    )
+    for hook in _rpc_hook(
+        tmp_path,
+        gathered=lambda error: [error, "rank 1 failed", error],
+        reload=boom,
+        parallel=parallel,
+    ):
+        reply = hook.call(constants.RPC_METHOD, {"job": "j", "attempt": "a"})
+    assert reply.success is False
+    assert reply.message == "rank 0 failed; rank 1 failed"
+    assert hook.sent == ["rank 0 failed"]
+
+
+def test_the_rpc_hook_leaves_every_other_method_to_sglang(tmp_path):
+    for hook in _rpc_hook(tmp_path, gathered=lambda error: [error]):
+        answer = hook.call("update_weights", {"x": 1})
+    assert answer[0] == "sglang"
+    assert answer[1][0] is hook.scheduler
+    assert hook.waits == [] and hook.sent == []
 
 
 ALPHA_RESTORE = (
@@ -578,12 +821,13 @@ ALPHA_RESTORE = (
 )
 
 
-def _ack(output_dir, rank):
+def _ack(output_dir, rank, paused=True):
     """Rank ``rank``'s step loop publishing its ack, as _write_step_progress
     does after each step."""
     ack = progress._pending_prepare(SimpleNamespace(), output_dir)
     records._write_record(
-        output_dir / "progress" / f"rank-{rank}.json", {"rank": rank, "prepared": ack}
+        output_dir / "progress" / f"rank-{rank}.json",
+        {"rank": rank, "paused": paused, "prepared": ack},
     )
 
 
@@ -610,6 +854,51 @@ def test_prepare_commits_only_when_every_rank_acked(tmp_path):
         )
         == restore["prepared"]
     )
+
+
+def test_an_ack_from_a_rank_sglang_has_not_paused_does_not_count(tmp_path):
+    # The tokenizer's pause_generation returns once the request is sent;
+    # a rank that acks before its scheduler took the pause may still enter
+    # a batch beside the commit.
+    progress.request_prepare(tmp_path, "op-1")
+    _ack(tmp_path, 0)
+    _ack(tmp_path, 1, paused=False)
+    with pytest.raises(errors.ControlRefusal, match=r"ranks \[1\] of \[0, 1\]"):
+        progress.await_prepared(
+            tmp_path, [0, 1], "op-1", timeout_seconds=0, sleep=lambda _: None
+        )
+
+
+def test_a_paused_loop_acks_from_its_iteration_counter(tmp_path):
+    """A paused PP disaggregation loop runs no batch and, while its queues
+    hold the requests an in_place pause keeps, never reaches on_idle(). It
+    still counts each pass through increment_scheduler_iterations(), so the
+    ack comes from there, and only while SGLang's own pause_state says
+    paused."""
+    passes = []
+    scheduler = SimpleNamespace(
+        forward_ct=7,
+        is_fully_idle=lambda: False,
+        increment_scheduler_iterations=lambda: passes.append(True),
+        pause_state=SimpleNamespace(paused=False),
+    )
+    progress.install_forward_progress_writer(
+        scheduler, output_dir=tmp_path, rank=3, pid=1
+    )
+    progress.request_prepare(tmp_path, "op-1")
+    record = tmp_path / "progress" / "rank-3.json"
+
+    scheduler.increment_scheduler_iterations()
+    assert passes == [True] and not record.exists()
+
+    scheduler.pause_state.paused = True
+    scheduler.increment_scheduler_iterations()
+    assert len(passes) == 2
+    assert json.loads(record.read_text())["forward_ct"] == 7
+    assert json.loads(record.read_text())["paused"] is True
+    assert progress.await_prepared(
+        tmp_path, [3], "op-1", timeout_seconds=0, sleep=lambda _: None
+    ) == {"op": "op-1", "prepared": [3]}
 
 
 class Attention:
@@ -1212,6 +1501,43 @@ def test_a_swap_that_a_rank_fails_leaves_no_boot_state(tmp_path):
     assert model in forward_module._BOOT_STATES
 
 
+def test_a_restore_after_a_mixed_stage_swap_returns_every_stage_to_boot(tmp_path):
+    """Under pp>1 stage 0 can commit before stage 1 refuses and undoes. A
+    restore then puts stage 0 back and finds stage 1 already there; each
+    stage gathers only among its own ranks, so the two paths never meet."""
+    forward, digest = _stage_identity_forward(tmp_path)
+    committed, refused = _scheduler([]), _scheduler([])
+
+    _reload(committed, tmp_path, job="b1", forward=forward, forward_sha256=digest)
+
+    def stage_1_refuses(value):
+        failed = "layout" if value.get("stage") == "swap" else None
+        return [value, dict(value, rank=1, error=failed)]
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(
+            refused,
+            tmp_path,
+            job="b1",
+            forward=forward,
+            forward_sha256=digest,
+            gather=stage_1_refuses,
+        )
+
+    def no_gather(value):
+        raise AssertionError("a stage already on its baseline gathers nothing")
+
+    put_back = _reload(committed, tmp_path, job="restore", restore=True)
+    already = _reload(refused, tmp_path, job="restore", restore=True, gather=no_gather)
+
+    assert put_back["status"] == "reloaded" and put_back["forward"]["restored"]
+    assert already["status"] == "reloaded" and already["baseline"] is True
+    for scheduler in (committed, refused):
+        model = scheduler.tp_worker.model_runner.model
+        assert "forward" not in vars(model)
+        assert not hasattr(model, constants.BASELINE_FORWARD_ATTR)
+
+
 def test_a_boot_state_that_cannot_be_returned_fails_the_restore(tmp_path, monkeypatch):
     """When the boot state does not hold after it is put back, the restore
     fails and the engine is not reported as serving its baseline."""
@@ -1465,3 +1791,272 @@ def test_a_load_that_leaves_parameters_unreadable_names_it_left(tmp_path, monkey
     assert record["process_state_left"] == [
         "unreadable: ZeroDivisionError('division by zero')"
     ]
+
+
+def _progress_file(output_dir, rank, forward_ct, idle, paused=True):
+    records._write_record(
+        output_dir / "progress" / f"rank-{rank}.json",
+        {"rank": rank, "forward_ct": forward_ct, "idle": idle, "paused": paused},
+    )
+
+
+def test_quiesce_accepts_a_paused_rank_that_still_holds_its_batch(tmp_path):
+    # SGLang's in_place pause keeps the running batch, so is_fully_idle is
+    # False; a counter that stands still across the settle is what counts.
+    for rank in (0, 1):
+        _progress_file(tmp_path, rank, 7, False)
+    assert progress.verify_quiesced(tmp_path, (0, 1), sleep=lambda _: None) == {
+        0: 7,
+        1: 7,
+    }
+
+
+def test_quiesce_refuses_a_rank_sglang_has_not_paused(tmp_path):
+    # A counter that stands still proves nothing about a rank whose
+    # scheduler has not yet taken the pause the tokenizer only sent.
+    _progress_file(tmp_path, 0, 7, False)
+    _progress_file(tmp_path, 1, 7, False, paused=False)
+    with pytest.raises(errors.ControlRefusal, match=r"rank 1 did not report"):
+        progress.verify_quiesced(
+            tmp_path, (0, 1), timeout_seconds=0, sleep=lambda _: None
+        )
+
+
+def test_quiesce_waits_for_a_rank_to_take_the_pause(tmp_path):
+    _progress_file(tmp_path, 0, 7, False)
+    _progress_file(tmp_path, 1, 7, False, paused=False)
+
+    def rank_one_pauses(_):
+        _progress_file(tmp_path, 1, 7, False)
+
+    assert progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_pauses) == {
+        0: 7,
+        1: 7,
+    }
+
+
+def test_quiesce_refuses_a_rank_whose_counter_moves(tmp_path):
+    for rank in (0, 1):
+        _progress_file(tmp_path, rank, 7, True)
+
+    def rank_one_steps(_):
+        _progress_file(tmp_path, 1, 8, True)
+
+    with pytest.raises(errors.ControlRefusal, match=r"rank 1 advanced"):
+        progress.verify_quiesced(tmp_path, (0, 1), sleep=rank_one_steps)
+
+
+def test_the_watchdog_never_reads_a_paused_rank_as_idle(tmp_path):
+    # An idle rank may stand still forever; one SGLang holds paused (a
+    # mixed forward the route did not continue) must be restored in time.
+    _progress_file(tmp_path, 0, 7, True, paused=False)
+    _progress_file(tmp_path, 1, 7, True, paused=True)
+    assert progress.sample_forward_progress(tmp_path, (0, 1)) == (
+        {0: 7, 1: 7},
+        {0: True, 1: False},
+    )
+
+
+def test_a_bystander_watchdog_waits_out_another_workers_reload(tmp_path):
+    # Multi-tokenizer: the serving worker pauses only its own watchdog.
+    # Every other worker sees the shared lock held and does not count a
+    # reload longer than its deadline as a hang.
+    from compiler_adapter.watchdog import _ForwardWatchdog
+
+    lock_path = tmp_path / "control" / "hot-reload.lock"
+    _progress_file(tmp_path, 0, 7, False)
+    fired = []
+    watchdog = _ForwardWatchdog(
+        sample=lambda: progress.sample_forward_progress(tmp_path, (0,)),
+        record=fired.append,
+        stop_engine=lambda: fired.append("stopped"),
+        timeout_seconds=10,
+        poll_seconds=1,
+        expected_ranks=(0,),
+        busy=lambda: relay._file_lock_held(lock_path),
+    )
+    assert relay._file_lock_held(lock_path) is False
+    held = asyncio.run(relay._acquire_file_lock(lock_path, 0))
+    try:
+        assert relay._file_lock_held(lock_path) is True
+        assert watchdog.probe(now=0) is False
+        assert watchdog.probe(now=1000) is False
+    finally:
+        relay._release_file_lock(held)
+    assert relay._file_lock_held(lock_path) is False
+    # The deadline counts from the release, then fires as before.
+    assert watchdog.probe(now=1001) is False
+    assert watchdog.probe(now=1005) is False
+    assert fired == []
+    assert watchdog.probe(now=1012) is True
+    assert fired[-1] == "stopped"
+
+
+def _gate(tmp_path, paused):
+    records._write_record(
+        tmp_path / "progress" / "rank-0.json",
+        {
+            "rank": 0,
+            "forward_ct": 7,
+            "idle": True,
+            "paused": paused,
+            "monotonic_ns": 20,
+        },
+    )
+    return asyncio.run(
+        relay._gate_on_forward_progress(
+            output_dir=tmp_path,
+            ranks=1,
+            baseline={0: (None, 7, 5, True, True)},
+            acknowledged_after_ns=10,
+            timeout_seconds=0,
+        )
+    )
+
+
+def test_a_fresh_idle_record_out_of_the_pause_proves_the_resume(tmp_path):
+    assert _gate(tmp_path, paused=False)["evidence"] == {"0": "fresh_idle"}
+
+
+def test_a_fresh_idle_record_still_paused_proves_nothing(tmp_path):
+    # A paused loop keeps writing fresh idle records, so the gate waits
+    # for one that left SGLang's pause.
+    with pytest.raises(errors.ControlDeliveryError, match="rank 0 did not step"):
+        _gate(tmp_path, paused=True)
+
+
+# Ported from sonle5/nexus-compiler #513/#526 (tests/test_sglang_engine_control.py),
+# without its fallback: this fork publishes the values, so a missing one
+# fails loud instead of being re-derived.
+
+
+@pytest.mark.parametrize("width, dp_size, ranks", [(2, 1, 2), (2, 2, 4), (3, 2, 6)])
+def test_the_rank_count_reads_sglang_s_published_world(width, dp_size, ranks):
+    # Each dp_size replica is its own WORLD of the published width; the
+    # count is never a formula over tp, pp or attention DP (tp x pp here
+    # would give 4).
+    parallel = SimpleNamespace(
+        tp_size=4, pp_size=1, dp_size=dp_size, launch_world_size=width
+    )
+    assert topology_module.global_rank_count(parallel) == ranks
+
+
+class _Unset:
+    """A Derived field SGLang has not set yet raises on read."""
+
+    @property
+    def launch_world_size(self):
+        raise AttributeError("launch_world_size is not initialized")
+
+    tp_size, pp_size, dp_size = 4, 1, 2
+
+
+@pytest.mark.parametrize(
+    "parallel",
+    [_Unset(), SimpleNamespace(tp_size=4, pp_size=1, dp_size=2)],
+    ids=["unset", "absent"],
+)
+def test_an_unpublished_world_fails_loud_rather_than_re_deriving(parallel):
+    with pytest.raises(RuntimeError, match="SGLang published no launch_world_size"):
+        topology_module.global_rank_count(parallel)
+
+
+@pytest.mark.parametrize("attention", [True, False])
+def test_an_unpublished_group_fails_loud_rather_than_re_deriving(attention):
+    parallel = SimpleNamespace(
+        attn_dp_enabled=attention, launch_world_size=8, tp_size=8, tp_rank=7
+    )
+    group = "attn_tp_group" if attention else "tp_group"
+    with pytest.raises(RuntimeError, match=f"SGLang published no {group}"):
+        topology_module.dp_leader_rank(parallel)
+
+
+@pytest.mark.parametrize(
+    "attention, group, leader", [(True, "attn_tp_group", 5), (False, "tp_group", 13)]
+)
+def test_the_leader_rank_is_sglang_s_published_group(attention, group, leader):
+    parallel = SimpleNamespace(
+        attn_dp_enabled=attention,
+        attn_dp_size=2 if attention else 1,
+        dp_rank=1,
+        launch_world_size=8,
+        tp_size=8,
+        tp_rank=7,
+        attn_tp_rank=1,
+        **{group: SimpleNamespace(first_rank=5)},
+    )
+    assert topology_module.dp_leader_rank(parallel) == leader
+
+
+def test_the_leader_under_attention_cp_is_the_first_cp_group_s_rank():
+    # tp=8, attn_dp=2, attn_cp=2: rank 2 (dp 0, cp 1) sits in attn_tp_group
+    # [2, 3]; SGLang's leader is attn_tp_rank == attn_cp_rank == 0, rank 0.
+    parallel = SimpleNamespace(
+        attn_dp_enabled=True,
+        attn_dp_size=2,
+        attn_cp_size=2,
+        attn_cp_rank=1,
+        attn_tp_size=2,
+        launch_world_size=8,
+        attn_tp_group=SimpleNamespace(first_rank=2),
+    )
+    assert topology_module.dp_leader_rank(parallel) == 0
+
+
+@pytest.mark.parametrize(
+    "published",
+    [
+        {"launch_world_size": 2, "launch_world_rank": 0},
+        {"launch_world_size": 1, "launch_world_rank": 1},
+    ],
+)
+def test_a_world_unlike_sglang_s_published_one_fails_the_boot(tmp_path, published):
+    with pytest.raises(RuntimeError, match="SGLang published launch_world"):
+        _scheduler_hook(tmp_path, {**_world(), **published})
+
+
+def test_an_image_publishing_no_world_fails_the_boot(tmp_path):
+    with pytest.raises(RuntimeError, match="SGLang published no"):
+        _scheduler_hook(tmp_path, {})
+
+
+@pytest.mark.parametrize(
+    "attention, dp_rank, world_rank, expected",
+    [(False, 0, 2, 2), (False, 1, 2, 6), (True, 1, 2, 2)],
+    ids=["first-replica", "second-replica", "attention-dp"],
+)
+def test_a_rank_is_numbered_across_dp_replicas(
+    attention, dp_rank, world_rank, expected
+):
+    # Each dp_size replica is its own WORLD of launch_world_size ranks, so
+    # its world rank restarts at 0; one attention-DP WORLD holds them all.
+    parallel = SimpleNamespace(
+        attn_dp_enabled=attention, dp_rank=dp_rank, launch_world_size=4
+    )
+    assert topology_module.global_rank(parallel, world_rank) == expected
+
+
+def test_an_unpublished_dp_rank_count_fails_loud_rather_than_re_deriving():
+    parallel = SimpleNamespace(dp_size=2, attn_dp_size=2, launch_world_size=4)
+    with pytest.raises(RuntimeError, match="SGLang published no num_dp_ranks"):
+        topology_module.global_dp_size(parallel)
+
+
+def test_two_replicas_world_rank_0_write_distinct_rank_files(tmp_path):
+    # Replica 1's WORLD rank 0 is run-wide rank 1, so it neither overwrites
+    # replica 0's files nor leaves rank 1's missing.
+    published = {**_world(dp_ranks=2), "dp_size": 2, "dp_rank": 1}
+    published["tp_group"] = SimpleNamespace(first_rank=0)
+    [call] = _scheduler_hook(tmp_path, published)
+    assert call["rank"] == 1
+    assert call["leader_rank"] == 1
+    assert call["leader_count"] == 2
+    assert (tmp_path / "control" / "rpc" / "rank-1.json").exists()
+    assert not (tmp_path / "control" / "rpc" / "rank-0.json").exists()
+
+
+def test_an_image_publishing_no_world_group_fails_the_boot(tmp_path):
+    published = _world()
+    del published["world_group"]
+    with pytest.raises(RuntimeError, match="SGLang published no world_group"):
+        _scheduler_hook(tmp_path, published)

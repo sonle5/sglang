@@ -10,12 +10,6 @@ these names breaks here and nowhere else.
 from __future__ import annotations
 
 
-def io_struct():
-    from sglang.srt.managers import io_struct
-
-    return io_struct
-
-
 def rpc_input():
     from sglang.srt.managers.io_struct import RpcReqInput
 
@@ -23,9 +17,18 @@ def rpc_input():
 
 
 def rpc_output():
-    from sglang.srt.managers.io_struct import RpcReqOutput, sock_send
+    from sglang.srt.managers.io_struct import RpcReqOutput
 
-    return RpcReqOutput, sock_send
+    return RpcReqOutput
+
+
+def control_all_gather():
+    """SGLang's gather over the groups a control request spans."""
+    from sglang.srt.distributed.communication_op import (
+        control_request_all_gather_object,
+    )
+
+    return control_request_all_gather_object
 
 
 def pause_request():
@@ -131,12 +134,6 @@ def fastapi():
     from fastapi.responses import ORJSONResponse
 
     return Body, ORJSONResponse
-
-
-def zmq():
-    import zmq
-
-    return zmq
 
 
 def torch():

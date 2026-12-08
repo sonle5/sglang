@@ -107,9 +107,26 @@ def test_every_compat_import_resolves_in_the_fork(module, name):
 
 # The attributes the adapter reads off the modules compat returns.
 USED = [
-    ("sglang.srt.managers.io_struct", "_USE_PICKLE_IPC"),
-    ("sglang.srt.managers.io_struct", "msgpack_encode"),
-    ("sglang.srt.managers.io_struct", "msgpack_decode"),
+    # The swap path: the route pauses, sends and continues through the
+    # tokenizer manager; the hook waits for the launched forward; the
+    # paused loop keeps publishing progress from its per-pass iteration
+    # counter while SGLang's own pause_state says paused.
+    (
+        "sglang.srt.managers.tokenizer_control_mixin",
+        "TokenizerControlMixin.collective_rpc",
+    ),
+    ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.pause_generation"),
+    ("sglang.srt.managers.tokenizer_manager", "TokenizerManager.continue_generation"),
+    (
+        "sglang.srt.managers.tokenizer_manager",
+        "TokenizerManager.auto_create_handle_loop",
+    ),
+    ("sglang.srt.managers.scheduler", "Scheduler.wait_for_launched_forward"),
+    ("sglang.srt.managers.scheduler", "Scheduler.increment_scheduler_iterations"),
+    (
+        "sglang.srt.managers.scheduler_components.pause_state",
+        "PauseState.paused",
+    ),
     (
         "sglang.srt.model_executor.model_runner_components.cuda_graph_setup",
         "drop_elastic_cuda_graph_state",
@@ -125,6 +142,14 @@ USED = [
     ("sglang.srt.plugins.hook_registry", "HookType.AROUND"),
     ("sglang.srt.plugins.hook_registry", "HookRegistry.register"),
     ("sglang.srt.server_args", "ServerArgs.get_tokenizer_worker_class"),
+    # The published world engine control counts ranks from, never re-derives.
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.launch_world_size"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.launch_world_rank"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.tp_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.attn_tp_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.world_group"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.num_dp_ranks"),
+    ("sglang.srt.arg_groups.fields.parallel", "Parallel.dp_rank"),
 ]
 
 
@@ -136,6 +161,7 @@ def test_every_attribute_the_adapter_reads_resolves(module, qualname):
 HOOK_TARGETS = [
     constants._INIT_ALL_CUDA_GRAPHS_TARGET,
     constants._SCHEDULER_INIT_TARGET,
+    constants._HANDLE_RPC_TARGET,
     constants._HTTP_SETUP_TARGET,
     constants._TOKENIZER_WORKER_INIT_TARGET,
     step_plugin._STEP_TARGET,

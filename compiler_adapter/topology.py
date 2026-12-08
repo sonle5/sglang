@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from .constants import _PUBLISHING_PAUSE_MODES, ATTENTION_DP_TOPOLOGY
-from .errors import ControlRefusal
+from .constants import ATTENTION_DP_TOPOLOGY
 from .graphs import _draft_runners
 
 
@@ -15,43 +14,90 @@ def attention_dp_enabled(parallel) -> bool:
     return int(getattr(parallel, "attn_dp_size", 1)) > 1
 
 
+def _published(parallel, name: str):
+    """SGLang's published ``name``, read and never re-derived.
+
+    This fork's ``Parallel`` declares ``launch_world_size``,
+    ``launch_world_rank``, ``tp_group`` and ``attn_tp_group`` as Derived
+    fields, and the adapter ships beside it, so a missing one means the
+    engine drifted from the source this adapter was written against: fail
+    the boot rather than count ranks some other way.
+    """
+    try:
+        value = getattr(parallel, name, None)
+    except AttributeError:
+        value = None
+    if value is None:
+        raise RuntimeError(
+            f"SGLang published no {name}; engine control reads it from "
+            "SGLang and does not re-derive it"
+        )
+    return value
+
+
 def global_rank_count(parallel) -> int:
-    """Configured process count across data, tensor and pipeline parallelism."""
-    return (
-        int(getattr(parallel, "dp_size", 1))
-        * int(getattr(parallel, "tp_size", 1))
-        * int(getattr(parallel, "pp_size", 1))
+    """Configured process count: SGLang's published ``launch_world_size``
+    (each ``dp_size`` replica is its own WORLD of that width) times the
+    replicas, as ``served_census.resolved_args`` counts ``world_size``
+    (sonle5/nexus-compiler#503)."""
+    return int(_published(parallel, "launch_world_size")) * int(
+        getattr(parallel, "dp_size", 1)
     )
+
+
+def check_world(parallel, rank: int, width: int) -> None:
+    """Fail the boot loud when the WORLD this scheduler joined is not the
+    one SGLang published (``launch_world_size``, ``launch_world_rank``):
+    the rank count the control route waits on would be wrong (#503)."""
+    for name, seen in (("launch_world_size", width), ("launch_world_rank", rank)):
+        published = _published(parallel, name)
+        if int(published) != seen:
+            raise RuntimeError(
+                f"SGLang published {name}={published}, but this scheduler's "
+                f"WORLD group has {seen}; engine control cannot count its "
+                "ranks"
+            )
+
+
+def global_rank(parallel, world_rank: int) -> int:
+    """This scheduler's rank across every DP replica.
+
+    Each ``dp_size`` replica builds its own WORLD (its own ``nccl_port``),
+    so ``launch_world_rank`` restarts at 0 in every replica: offset it by
+    the replica SGLang published as ``dp_rank``, the numbering
+    :func:`global_rank_count` and :func:`dp_leader_rank` use. Under
+    attention DP one WORLD holds every rank and ``dp_rank`` is the
+    attention-DP rank, so there is no offset.
+    """
+    if attention_dp_enabled(parallel):
+        return world_rank
+    replica = int(getattr(parallel, "dp_rank", None) or 0)
+    return replica * int(_published(parallel, "launch_world_size")) + world_rank
 
 
 def global_dp_size(parallel) -> int:
-    """The run-wide scheduler count, not one scheduler's local view."""
-    count = getattr(parallel, "num_dp_ranks", None)
-    if count is None:
-        count = int(getattr(parallel, "dp_size", 1)) * int(
-            getattr(parallel, "attn_dp_size", 1)
-        )
-    return int(count)
+    """The run-wide scheduler count, SGLang's published ``num_dp_ranks``."""
+    return int(_published(parallel, "num_dp_ranks"))
 
 
 def dp_leader_rank(parallel) -> int:
-    """Global rank of this attention-DP leader."""
-    if int(getattr(parallel, "attn_dp_size", 1)) > 1:
-        # Under attention DP, SGLang's data-parallel controller overwrites
-        # dp_rank with the attention-DP rank before spawning schedulers. It
-        # is not a replica index, so it must not be scaled by tp_size.
-        return (
-            int(getattr(parallel, "attn_dp_rank", 0))
-            * int(getattr(parallel, "attn_cp_size", 1))
-            * int(getattr(parallel, "attn_tp_size", 1))
+    """Global rank of this attention-DP leader: the first WORLD rank of
+    SGLang's published ``attn_tp_group`` (one WORLD holds every attention-
+    DP rank), else of ``tp_group`` offset by its ``dp_rank`` replica's
+    ``launch_world_size`` (#503)."""
+    attention = attention_dp_enabled(parallel)
+    group = _published(parallel, "attn_tp_group" if attention else "tp_group")
+    if attention:
+        # SGLang builds one attn_tp_group per (attention-DP, CP) pair; its
+        # leader is attn_tp_rank == attn_cp_rank == 0, the first group of
+        # this attention-DP rank.
+        return int(group.first_rank) - (
+            int(getattr(parallel, "attn_cp_rank", 0) or 0)
+            * int(getattr(parallel, "attn_tp_size", 1) or 1)
         )
-    dp_rank = getattr(parallel, "dp_rank", None)
-    replica_offset = (
-        0 if dp_rank is None else int(dp_rank) * int(getattr(parallel, "tp_size", 1))
-    )
-    tp_rank = int(getattr(parallel, "tp_rank", 0))
-    attn_tp_rank = int(getattr(parallel, "attn_tp_rank", 0))
-    return replica_offset + tp_rank - attn_tp_rank
+    width = _published(parallel, "launch_world_size")
+    replica = int(getattr(parallel, "dp_rank", None) or 0)
+    return replica * int(width) + int(group.first_rank)
 
 
 def engine_topology(scheduler, parallel, *, tokenizer_workers: int) -> dict:
@@ -74,40 +120,4 @@ def engine_topology(scheduler, parallel, *, tokenizer_workers: int) -> dict:
         "speculative": not scheduler.spec_algorithm.is_none(),
         "draft_runners": len(_draft_runners(scheduler)),
         "dp_attention_local_control_broadcast": local_control,
-        "control_rpc_fanout": (
-            getattr(parallel, "attn_dp_size", 1) if a2 and local_control else 1
-        ),
     }
-
-
-def _control_rpc_fanout(parallel) -> int:
-    """RPC roots needed to make SGLang's own broadcast reach every rank."""
-    if not attention_dp_enabled(parallel):
-        return 1
-    if getattr(parallel, "enable_dp_attention_local_control_broadcast", False):
-        return getattr(parallel, "attn_dp_size", 1)
-    return 1
-
-
-def _require_collective_swap_pause_mode(mode: str) -> str:
-    """Refuse a pause mode that would stop the scheduler publishing.
-
-    In image bc9c6e337f99, ``TokenizerManager.pause_generation`` dispatches
-    to schedulers only when ``mode != "abort"``. ``abort`` leaves the loop
-    reaching the hooked ``on_idle``; ``in_place`` and ``retract`` take
-    ``Scheduler.event_loop_*``'s ``_engine_paused`` branch, which skips
-    both ``run_batch`` and ``on_idle``. The plugin also hooks that branch's
-    ``_record_scheduler_state_for_paused_engine`` method where the tree has
-    one, but the route itself deliberately stays on the mode verified to
-    publish on every supported tree.
-    """
-    if mode not in _PUBLISHING_PAUSE_MODES:
-        raise ControlRefusal(
-            f"collective swap under pause mode {mode!r} is refused: in "
-            "image bc9c6e337f99 that mode takes Scheduler._engine_paused, "
-            "which skips run_batch and on_idle; only "
-            f"modes {sorted(_PUBLISHING_PAUSE_MODES)!r} are verified to "
-            "keep the "
-            "forward-progress writer running"
-        )
-    return mode

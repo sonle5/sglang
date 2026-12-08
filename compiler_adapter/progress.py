@@ -89,23 +89,26 @@ def install_forward_progress_writer(
 
         scheduler.on_idle = on_idle
 
-    # Under in_place or retract, event_loop_normal/event_loop_overlap take
-    # the ``_engine_paused`` branch and skip both run_batch and on_idle.
-    # Image bc9c6e337f99 still calls this method there, so instrumenting it
-    # keeps the file channel live. The route only selects abort today, but
-    # this closes the silent no-writer hole if a future tree needs a pause
-    # mode that dispatches into that branch.
-    paused_hook = getattr(scheduler, "_record_scheduler_state_for_paused_engine", None)
-    if paused_hook is not None:
+    # The route pauses in_place. A paused loop runs no batch, and whether it
+    # still reaches on_idle() depends on the loop: the PP disaggregation
+    # loops skip it while their queues hold requests, which an in_place
+    # pause keeps. Every SGLang scheduler loop calls
+    # increment_scheduler_iterations() once per pass, paused or not, so
+    # write from there while SGLang's own pause_state says paused; that
+    # keeps the quiesce check, the prepare ack and the watchdog live in
+    # every loop, at no cost while generation runs.
+    iteration_hook = getattr(scheduler, "increment_scheduler_iterations", None)
+    if iteration_hook is not None:
 
-        @functools.wraps(paused_hook)
-        def record_paused(*args, **kwargs):
+        @functools.wraps(iteration_hook)
+        def increment_scheduler_iterations(*args, **kwargs):
             try:
-                return paused_hook(*args, **kwargs)
+                return iteration_hook(*args, **kwargs)
             finally:
-                write_progress()
+                if scheduler.pause_state.paused:
+                    write_progress()
 
-        scheduler._record_scheduler_state_for_paused_engine = record_paused
+        scheduler.increment_scheduler_iterations = increment_scheduler_iterations
     setattr(scheduler, _PROGRESS_WRITER_FLAG, True)
 
 
@@ -117,6 +120,10 @@ def _write_step_progress(scheduler, *, output_dir, rank: int, pid: int):
         "pid": pid,
         "forward_ct": scheduler.forward_ct,
         "idle": scheduler.is_fully_idle(),
+        # SGLang's own pause flag, as this scheduler holds it. The
+        # tokenizer's pause_generation returns once the request is sent,
+        # not once the schedulers took it, so this is how the route knows.
+        "paused": scheduler.pause_state.paused is True,
         "monotonic_ns": time.monotonic_ns(),
         # run_batch increments forward_ct before dispatching the complete
         # worker call. Draft and target-verify work inside that call.
@@ -196,6 +203,10 @@ def read_prepared(
         except (OSError, ValueError):
             continue
         prepared = record.get("prepared")
+        if record.get("paused") is not True:
+            # An ack from a step loop that is not paused promises nothing:
+            # its next batch may enter a collective beside the commit.
+            continue
         if not isinstance(prepared, dict) or prepared.get("op") != op:
             continue
         stamp = prepared.get("monotonic_ns")
@@ -216,6 +227,11 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
     second half of r22's lesson: the old sampler waited ``REPLY_TIMEOUT_S``
     (600 s) for an RPC reply before the watchdog's own 300 s deadline was
     ever consulted, so a watchdog that declared 300 s fired at 600 s.
+
+    A rank that reports SGLang's pause is never idle here: an idle rank
+    may stand still forever, but a paused one (say, an engine a swap left
+    with a mixed forward) must be restored within the watchdog's deadline,
+    whether or not it holds a batch.
     """
     counts: dict[int, int] = {}
     idle: dict[int, bool] = {}
@@ -237,7 +253,7 @@ def sample_forward_progress(output_dir, ranks) -> tuple[dict, dict]:
             missing.append(rank)
             continue
         counts[rank] = record["forward_ct"]
-        idle[rank] = record["idle"]
+        idle[rank] = record["idle"] and record.get("paused") is not True
     if missing:
         raise TimeoutError(f"forward-progress ranks {missing} left malformed records")
     return counts, idle
@@ -248,44 +264,83 @@ def verify_quiesced(
     ranks,
     *,
     settle_seconds: float = QUIESCE_SETTLE_S,
+    timeout_seconds: float = PREPARE_TIMEOUT_S,
     sleep=time.sleep,
 ) -> dict:
     """Refuse a collective control RPC unless every rank has stopped.
 
     Checked from the progress files, so this costs no collective of its
-    own. Two reads, not one: ``is_fully_idle`` can be true between two
-    steps of a batch that is still arriving, and a rank whose counter is
-    still moving will enter its next DP collective -- which is exactly the
-    peer state that turned r22's probe into a deadlock.
+    own. Two reads, ``settle_seconds`` apart: a rank whose counter is still
+    moving will enter its next DP collective -- which is exactly the peer
+    state that turned r22's probe into a deadlock. Idle is not required:
+    under SGLang's in_place pause a stopped rank keeps its batch, so
+    ``is_fully_idle`` is False while the counter stands still.
+
+    Every rank must first report SGLang's own pause flag: the tokenizer's
+    ``pause_generation`` returns once the request is sent, so a counter
+    that stood still for the settle could belong to a rank that has not
+    yet received the pause. The flag rides the step loop's next pass, so
+    the wait is bounded like the prepare ack's.
 
     Raises :class:`ControlRefusal`, naming the rank. Nothing has been sent,
     so the route answers 409, resumes generation, and keeps the engine.
     """
     ranks = tuple(ranks)
-    first, idle = _quiesce_read(output_dir, ranks)
-    stepping = [rank for rank in ranks if not idle.get(rank, False)]
-    if stepping:
-        raise ControlRefusal(
-            f"rank {stepping[0]} is still stepping (ranks {stepping} are "
-            "not idle), so a collective control RPC would reach a rank "
-            "that is inside a DP collective; generation must be paused "
-            "and drained first"
-        )
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        unpaused = _unpaused(output_dir, ranks)
+        if not unpaused:
+            break
+        if time.monotonic() >= deadline:
+            raise ControlRefusal(
+                f"rank {unpaused[0]} did not report SGLang's pause within "
+                f"{timeout_seconds:.0f} s (ranks {unpaused} unpaused)"
+            )
+        sleep(PREPARE_POLL_S)
+    first, _ = _quiesce_read(output_dir, ranks)
     sleep(settle_seconds)
-    second, idle = _quiesce_read(output_dir, ranks)
+    second, _ = _quiesce_read(output_dir, ranks)
     moved = [rank for rank in ranks if first.get(rank) != second.get(rank)]
     if moved:
         raise ControlRefusal(
             f"rank {moved[0]} advanced its forward counter while quiescing "
             f"(ranks {moved} moved), so the engine is still stepping"
         )
-    stepping = [rank for rank in ranks if not idle.get(rank, False)]
-    if stepping:
+    unpaused = _unpaused(output_dir, ranks)
+    if unpaused:
         raise ControlRefusal(
-            f"rank {stepping[0]} is still stepping (ranks {stepping} are "
-            "not idle) on the second read"
+            f"rank {unpaused[0]} left SGLang's pause while quiescing "
+            f"(ranks {unpaused} unpaused)"
         )
     return second
+
+
+def _unpaused(output_dir, ranks) -> list[int]:
+    """The ranks whose last progress record does not say paused."""
+    unpaused = []
+    for rank in ranks:
+        path = Path(output_dir) / "progress" / f"rank-{rank}.json"
+        try:
+            paused = json.loads(path.read_text()).get("paused")
+        except (OSError, ValueError):
+            paused = None
+        if paused is not True:
+            unpaused.append(rank)
+    return unpaused
+
+
+def paused_ranks(output_dir, ranks) -> list[int]:
+    """The ranks whose last progress record says SGLang holds them paused."""
+    held = []
+    for rank in ranks:
+        path = Path(output_dir) / "progress" / f"rank-{rank}.json"
+        try:
+            paused = json.loads(path.read_text()).get("paused")
+        except (OSError, ValueError):
+            paused = None
+        if paused is True:
+            held.append(rank)
+    return held
 
 
 def _quiesce_read(output_dir, ranks) -> tuple[dict, dict]:
