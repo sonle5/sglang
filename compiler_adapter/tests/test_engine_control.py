@@ -1728,7 +1728,7 @@ def test_a_restore_keeps_and_names_environment_and_path_changes(tmp_path, monkey
     restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
 
     # The engine's runtime changes both while a candidate serves; the
-    # adapter's own NEXUSPROF_ACTIVE_JOB is not named.
+    # adapter's own NEXUS_COMPILER_ACTIVE_JOB is not named.
     assert restored["status"] == "reloaded"
     assert restored["forward"]["process_state_kept"] == [
         "sys.path",

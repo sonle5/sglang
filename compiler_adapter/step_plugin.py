@@ -3,15 +3,15 @@
 Paper l.416-418: "We decouple prefill from decode measurements". SGLang
 loads :func:`install` as a ``sglang.srt.plugins`` entry point (named in
 ``engines/sglang.json`` plugins) in every process; it opts in only when
-``NEXUSPROF_SGLANG_STEP_DIR`` names a directory. Each scheduler process
+``NEXUS_COMPILER_SGLANG_STEP_DIR`` names a directory. Each scheduler process
 appends one JSONL file of ``step_start``/``step_end`` rows bracketing
 ``Scheduler.run_batch`` (host wall time, not device time; App. C.3
 l.2731-2736: time at pass boundaries), with the batch's fresh prefill
 tokens and decode rows, plus a ``step_result`` row carrying a speculative
 step's accepted tokens. Ported from nexusprof sglang_step_plugin.py
 (``_Collector``, ``install``, ``read_membership``), without ROCTx scope
-markers, request bridges and device-memory rows. The row schema stays
-``nexusprof.sglang_membership.v3`` so retained sidecars read unchanged.
+markers, request bridges and device-memory rows. The row schema is
+``compiler.sglang_membership.v4``: v3's rows under the compiler's name.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from pathlib import Path
 
 from . import compat
 
-SCHEMA_VERSION = "nexusprof.sglang_membership.v3"
-OUTPUT_DIR_ENV = "NEXUSPROF_SGLANG_STEP_DIR"
+SCHEMA_VERSION = "compiler.sglang_membership.v4"
+OUTPUT_DIR_ENV = "NEXUS_COMPILER_SGLANG_STEP_DIR"
 MAX_PENDING_STEPS = 1024
 _STEP_TARGET = "sglang.srt.managers.scheduler.Scheduler.run_batch"
 _RESULT_TARGET = "sglang.srt.managers.scheduler.Scheduler.process_batch_result"
@@ -227,7 +227,7 @@ class _Collector:
             metadata_error = _error_text(error)
         tokens, token_error = _token_fields(batch, scheduler)
         pid, nonce, sequence = self._next()
-        marker = f"nexusprof:sglang-step:r{ranks.get('rank')}-p{pid}-{nonce}:{sequence}"
+        marker = f"compiler:sglang-step:r{ranks.get('rank')}-p{pid}-{nonce}:{sequence}"
         common = {
             **ranks,
             **tokens,

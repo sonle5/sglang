@@ -115,7 +115,7 @@ def install_forward_progress_writer(
 def _write_step_progress(scheduler, *, output_dir, rank: int, pid: int):
     """One progress record, written by the rank itself."""
     record = {
-        "schema_version": "nexusprof.forward_progress.v1",
+        "schema_version": "compiler.forward_progress.v2",
         "rank": rank,
         "pid": pid,
         "forward_ct": scheduler.forward_ct,
@@ -160,7 +160,7 @@ def request_prepare(output_dir, op: str) -> None:
     _write_record(
         Path(output_dir) / _PREPARE_REQUEST_NAME,
         {
-            "schema_version": "nexusprof.prepare_request.v1",
+            "schema_version": "compiler.prepare_request.v2",
             "op": str(op),
         },
     )

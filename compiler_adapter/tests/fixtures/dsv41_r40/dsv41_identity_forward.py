@@ -10,7 +10,7 @@ the stock forward with the served signature and returns its result unchanged,
 including PP and DSPARK/MTP structure.
 """
 
-BASELINE_FORWARD_ATTR = "_nexusprof_baseline_forward"
+BASELINE_FORWARD_ATTR = "_compiler_baseline_forward"
 
 
 def forward(

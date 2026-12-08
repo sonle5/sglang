@@ -76,7 +76,7 @@ class _ForwardWatchdog:
         self._last_progress_at = self._monotonic()
         self._thread = threading.Thread(
             target=self._run,
-            name="nexusprof-forward-watchdog",
+            name="compiler-forward-watchdog",
             daemon=True,
         )
         self._thread.start()

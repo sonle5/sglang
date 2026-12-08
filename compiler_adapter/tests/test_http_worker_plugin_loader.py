@@ -1,7 +1,7 @@
 """The control route must exist in the process that answers traffic.
 
 Gamma 2026-11-06, twice (r14b and r15): a DP2/TP2 engine booted to READY and
-then answered ``POST /nexusprof/hot_reload`` with 404, costing a full boot
+then answered ``POST /nexusprof/hot_reload`` (now ``/compiler/hot_reload``) with 404, costing a full boot
 each time. The plugin was loaded -- the run's preflight recorded it, and the
 sibling step plugin wrote sidecars for both schedulers -- so discovery was
 not the problem.
