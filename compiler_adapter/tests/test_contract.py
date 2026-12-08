@@ -79,6 +79,40 @@ def test_the_plugin_entry_points_carry_the_compiler_s_names():
         assert f"names.get('{name}') == '{target}'" in containerfile
 
 
+def _shipped_source() -> str:
+    return "\n".join(
+        path.read_text()
+        for path in sorted(ADAPTER.rglob("*.py"))
+        if not any(
+            part == "tests" or part.startswith(".")
+            for part in path.relative_to(ADAPTER).parts
+        )
+    )
+
+
+def test_the_record_schemas_are_the_compiler_s_bumped_versions():
+    # sonle5/nexus-compiler#588: each schema the adapter writes, exactly.
+    import re
+
+    assert set(re.findall(r"compiler\.[a-z_]+\.v\d+", _shipped_source())) == {
+        "compiler.sglang_engine_control.v4",
+        "compiler.sglang_hot_reload_recapture.v2",
+        "compiler.control_last_rpc.v2",
+        "compiler.sglang_hot_reload_transaction.v2",
+        "compiler.forward_watchdog.v2",
+        "compiler.forward_progress.v2",
+        "compiler.prepare_request.v2",
+        "compiler.sglang_membership.v4",
+    }
+
+
+@pytest.mark.parametrize(
+    "written", ['name="compiler-forward-watchdog",', 'f"compiler:sglang-step:r{']
+)
+def test_the_thread_and_step_marker_carry_the_compiler_s_name(written):
+    assert written in _shipped_source()
+
+
 def test_no_shipped_name_says_nexusprof():
     # sonle5/nexus-compiler#588: only provenance lines keep the old name.
     shipped = [
