@@ -445,6 +445,50 @@ class TestDPShutdownVote(CustomTestCase):
         self.assertTrue(info.any_shutting_down)
 
 
+class TestDPPauseVote(CustomTestCase):
+    def _all_hold_pause(self, *, local: bool, peer: bool, peer_active: bool = True):
+        infos = [
+            dp_attn.MLPSyncBatchInfo(
+                num_dp_ranks=2,
+                tp_size=1,
+                cp_size=1,
+                num_tokens=0,
+                num_tokens_for_logprob=0,
+                can_run_decode_cuda_graph=True,
+                can_run_draft_cuda_graph=True,
+                can_run_prefill_cuda_graph=False,
+                is_extend_in_batch=False,
+                local_can_run_tbo=False,
+                local_forward_mode=ForwardMode.IDLE.value,
+                holds_pause=holds,
+            )
+            for holds in (local, peer)
+        ]
+        peer_row = infos[1]._get_local_tensor(device="cpu")
+
+        def fake_exchange(output, local_row, group):
+            output.copy_(torch.stack([local_row, peer_row]).flatten())
+
+        parallel = SimpleNamespace(
+            tp_group=SimpleNamespace(
+                active_ranks_cpu=torch.tensor([1, int(peer_active)], dtype=torch.int64)
+            )
+        )
+        with (
+            patch.object(dp_attn, "exchange_sync_rows", side_effect=fake_exchange),
+            patch.object(dp_attn, "get_parallel", return_value=parallel),
+        ):
+            infos[0].all_gather(device="cpu", group=None)
+        return infos[0].all_hold_pause
+
+    def test_a_held_pause_is_agreed_once_every_active_rank_holds_one(self):
+        """A rank the gather counts as inactive holds up no pause; otherwise
+        every held pause would wait on it forever."""
+        self.assertTrue(self._all_hold_pause(local=True, peer=True))
+        self.assertFalse(self._all_hold_pause(local=True, peer=False))
+        self.assertTrue(self._all_hold_pause(local=True, peer=False, peer_active=False))
+
+
 _EXCHANGE_WORLDS = (2, 3, 4, 5, 6, 8)
 _EXCHANGE_ROUNDS = 4
 

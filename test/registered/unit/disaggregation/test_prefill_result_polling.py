@@ -257,6 +257,7 @@ class _Scheduler(SchedulerDisaggregationPrefillMixin):
         self.dp_attn_adapter = SimpleNamespace(
             maybe_prepare_mlp_sync_batch=lambda batch: batch,
             shutdown_vote_pending=lambda: False,
+            pause_needs_vote=lambda: False,
         )
 
     def _process_hicache_events(self, should_retry_storage_prefetch=True):

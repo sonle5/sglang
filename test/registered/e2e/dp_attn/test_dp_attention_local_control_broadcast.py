@@ -7,7 +7,8 @@ full tp_group. A rank that misses one of them either keeps generating while
 the others are paused or hangs the next gloo broadcast, so this test drives
 the whole tokenizer -> DP controller -> scheduler path on a tp4/dp2 server
 (attn_tp_size=2, two DP groups of two ranks each) and checks that greedy
-outputs survive flush / pause / continue round-trips.
+outputs survive flush / pause / continue round-trips, and that pauses taken
+under load leave every DP group answering.
 """
 
 import time
@@ -29,10 +30,16 @@ from sglang.test.test_utils import (
     popen_launch_server,
 )
 
-register_cuda_ci(est_time=120, stage="extra-b", runner_config="4-gpu-h100")
+register_cuda_ci(est_time=150, stage="extra-b", runner_config="4-gpu-h100")
 
 _INPUT_IDS = list(range(10, 30))
 _REQUEST_TIMEOUT = 120
+# Long enough that the requests are still decoding through every pause below.
+_LOAD_REQUESTS = 16
+_LOAD_MAX_NEW_TOKENS = 2048
+_PAUSE_CYCLES = 8
+# A paused DP group answers at once; one blocked in the MLP-sync gather never does.
+_PAUSED_PROBE_TIMEOUT = 30
 
 
 class TestDPAttentionLocalControlBroadcast(PauseResumeInPlaceMixin, CustomTestCase):
@@ -126,6 +133,49 @@ class TestDPAttentionLocalControlBroadcast(PauseResumeInPlaceMixin, CustomTestCa
             baseline[:2],
             "greedy outputs changed after the second flush_cache",
         )
+
+    def _decode_long(self) -> list[int]:
+        resp = requests.post(
+            f"{self.base_url}/generate",
+            json={
+                "input_ids": _INPUT_IDS,
+                "sampling_params": {
+                    "temperature": 0,
+                    "max_new_tokens": _LOAD_MAX_NEW_TOKENS,
+                    "ignore_eos": True,
+                },
+            },
+            timeout=_REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        return resp.json()["output_ids"]
+
+    def test_pauses_under_load_leave_every_dp_group_answering(self):
+        """In-place pauses taken while both DP groups decode. Each group takes a
+        pause from its own socket, possibly in a different step; a group that
+        paused alone would stop gathering and leave the other blocked in the
+        MLP-sync gather, so /server_info, which every group answers, would hang."""
+        with ThreadPoolExecutor(max_workers=_LOAD_REQUESTS) as pool:
+            in_flight = [pool.submit(self._decode_long) for _ in range(_LOAD_REQUESTS)]
+            for _ in range(_PAUSE_CYCLES):
+                time.sleep(0.25)
+                self.assertFalse(
+                    all(future.done() for future in in_flight),
+                    "the load finished before this pause; raise _LOAD_MAX_NEW_TOKENS",
+                )
+                self._post_control("pause_generation", {"mode": "in_place"})
+                try:
+                    info = requests.get(
+                        f"{self.base_url}/server_info", timeout=_PAUSED_PROBE_TIMEOUT
+                    )
+                    info.raise_for_status()
+                    self.assertEqual(len(info.json()["internal_states"]), 2)
+                finally:
+                    self._post_control("continue_generation", {})
+            for future in in_flight:
+                self.assertEqual(
+                    len(future.result(timeout=_REQUEST_TIMEOUT)), _LOAD_MAX_NEW_TOKENS
+                )
 
 
 if __name__ == "__main__":

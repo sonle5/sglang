@@ -2424,9 +2424,12 @@ class Scheduler(
     def ingest_requests(self, stop_at_pause: bool = False) -> List:
         """Receive and broadcast input, then dispatch queued requests in order.
 
-        With stop_at_pause, retain the first pause and all following inputs
-        until the caller reaches a scheduling boundary. Receiving and broadcasting
-        continue each pass; all ranks retain the same suffix.
+        With stop_at_pause, retain the first pause that finds the engine running
+        and all following inputs until the caller reaches a scheduling boundary.
+        Where a pause needs an attention-DP vote, also retain it until every DP
+        rank holds one (see DPPauseVote).
+        Receiving and broadcasting continue each pass; the ranks that share a
+        broadcast retain the same suffix.
 
         The one place a new per-iteration input source belongs; the return
         value, held requests included, exists for the pipeline stages that
@@ -2449,7 +2452,9 @@ class Scheduler(
         recv_start_ns = time.monotonic_ns()
         received_reqs = self.request_receiver.recv_requests(local_reqs=local_reqs)
         recv_reqs = self.pause_state.take_inputs(
-            received_reqs, stop_at_pause=stop_at_pause
+            received_reqs,
+            stop_at_pause=stop_at_pause,
+            needs_vote=self.dp_attn_adapter.pause_needs_vote(),
         )
 
         if recv_reqs:
@@ -2882,6 +2887,8 @@ class Scheduler(
             get_require_mlp_sync=lambda: self.require_mlp_sync,
             get_shutting_down=lambda: self.gracefully_exit,
             on_peer_shutdown=self.handle_peer_shutdown,
+            get_holds_pause=lambda: self.pause_state.holds_inputs(),
+            on_pause_agreed=lambda: self.pause_state.release_held_pause(),
             **self._dp_drain_column_callbacks(),
         )
 

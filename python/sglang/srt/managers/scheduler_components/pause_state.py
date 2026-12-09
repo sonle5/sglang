@@ -4,7 +4,10 @@ import time
 from collections import deque
 from typing import Deque, List, Optional, Tuple
 
-from sglang.srt.managers.io_struct import PauseGenerationReqInput
+from sglang.srt.managers.io_struct import (
+    ContinueGenerationReqInput,
+    PauseGenerationReqInput,
+)
 
 # Pause windows kept for prefill busy accounting.
 PAUSE_WINDOWS_MAX = 1024
@@ -20,6 +23,10 @@ class PauseState:
         self._paused = False
         # Received inputs not yet dispatched, in order: a held pause and all after it.
         self._held_inputs: List = []
+        # Whether a held pause also waits for an attention-DP vote; set by take_inputs.
+        self._needs_vote = False
+        # Every DP rank holds a pause; the one held here goes once nothing stops it.
+        self._pause_agreed = False
         # Closed pause windows a later prefill step may still overlap; not busy time.
         self._windows: Deque[Tuple[float, float]] = deque(maxlen=PAUSE_WINDOWS_MAX)
         self._window_start: Optional[float] = None
@@ -32,22 +39,47 @@ class PauseState:
         return bool(self._held_inputs)
 
     def may_launch(self) -> bool:
-        """No new batch while paused or while a pause is held."""
-        return not (self._paused or self._held_inputs)
+        """No new batch while paused or while a pause is held, unless the held
+        pause still waits for its vote, which only a new batch's gather carries."""
+        if self._paused:
+            return False
+        return not self._held_inputs or (self._needs_vote and not self._pause_agreed)
 
-    def take_inputs(self, received: List, *, stop_at_pause: bool) -> List:
+    def release_held_pause(self) -> None:
+        """Agree on the pause held now: it goes on the first `take_inputs` that no
+        longer stops at it. With none held there is nothing to agree on: a later
+        pause waits for its own vote."""
+        if self._held_inputs:
+            self._pause_agreed = True
+
+    def take_inputs(
+        self, received: List, *, stop_at_pause: bool, needs_vote: bool
+    ) -> List:
         """Queue `received` after the held inputs and return the ones to dispatch
-        now: all of them, or with `stop_at_pause` those before the first pause,
-        which stays held with everything after it."""
+        now: those before the first pause that finds the engine running and must
+        wait, which stays held with everything after it. It waits while the caller
+        passes `stop_at_pause`, and with `needs_vote` until `release_held_pause`.
+        A pause that finds the engine paused has no step to wait for, so it goes."""
         self._held_inputs.extend(received)
+        self._needs_vote = needs_vote
+        agreed = self._pause_agreed
         num_to_dispatch = len(self._held_inputs)
-        if stop_at_pause:
+        if stop_at_pause or needs_vote:
+            paused = self._paused
             for index, req in enumerate(self._held_inputs):
-                if isinstance(req, PauseGenerationReqInput):
-                    num_to_dispatch = index
-                    break
+                if isinstance(req, ContinueGenerationReqInput):
+                    paused = False
+                elif isinstance(req, PauseGenerationReqInput) and not paused:
+                    if stop_at_pause or (needs_vote and not agreed):
+                        num_to_dispatch = index
+                        break
+                    # The agreement is spent: a later pause waits for its own vote.
+                    agreed = False
+                    paused = True
         to_dispatch = self._held_inputs[:num_to_dispatch]
         del self._held_inputs[:num_to_dispatch]
+        # An agreement outlives a take only while its pause is still held.
+        self._pause_agreed = agreed and bool(self._held_inputs)
         return to_dispatch
 
     def pause(self) -> None:
