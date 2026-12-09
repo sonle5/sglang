@@ -16,7 +16,7 @@ It holds two things:
   adapting. It turns this repository at a commit into a bootable image, as
   `docker/rocm.Dockerfile` does for upstream (where aiter is pinned and
   built). It starts from the published image and replaces only `python/`,
-  `rust/`, the Rust extensions and any dependency the recipe pins
+  `rust/`, `test/`, the Rust extensions and any dependency the recipe pins
   explicitly (none now); aiter, torch, triton, other dependencies and the
   AOT kernels come from that base unchanged.
 
