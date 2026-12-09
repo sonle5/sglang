@@ -28,18 +28,29 @@ from compiler_adapter import (
 )
 
 FORWARD = Path(__file__).parent / "fixtures" / "dsv41_r40" / "dsv41_identity_forward.py"
-SHA = "92ca61c29ab114d27d1067f6a4e5a5b031b21b2f95a8aa783fb26bf24b0b5337"
+SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
 
 
 @pytest.mark.parametrize(
     "value, expected",
     [
-        (constants.ROUTE, "/nexusprof/hot_reload"),
-        (constants.OUTPUT_DIR_ENV, "NEXUSPROF_ENGINE_CONTROL_DIR"),
-        (constants.MODULES_ENV, "NEXUSPROF_ENGINE_CONTROL_MODULES"),
-        (constants.BANKED_ENV, "NEXUSPROF_BANKED_CANDIDATE"),
-        (step_plugin.OUTPUT_DIR_ENV, "NEXUSPROF_SGLANG_STEP_DIR"),
-        (constants.BASELINE_FORWARD_ATTR, "_nexusprof_baseline_forward"),
+        (constants.ROUTE, "/compiler/hot_reload"),
+        (constants.OUTPUT_DIR_ENV, "NEXUS_COMPILER_ENGINE_CONTROL_DIR"),
+        (constants.MODULES_ENV, "NEXUS_COMPILER_ENGINE_CONTROL_MODULES"),
+        (constants.BANKED_ENV, "NEXUS_COMPILER_BANKED_CANDIDATE"),
+        (step_plugin.OUTPUT_DIR_ENV, "NEXUS_COMPILER_SGLANG_STEP_DIR"),
+        (constants.BASELINE_FORWARD_ATTR, "_compiler_baseline_forward"),
+        (constants.RPC_METHOD, "compiler_hot_reload"),
+        (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
+        (
+            constants.WATCHDOG_SECONDS_ENV,
+            "NEXUS_COMPILER_ENGINE_CONTROL_WATCHDOG_SECONDS",
+        ),
+        (
+            constants.BANKED_ACTIVATION,
+            "compiler banked candidate active: forward {sha256}",
+        ),
+        (step_plugin.SCHEMA_VERSION, "compiler.sglang_membership.v4"),
         (
             constants.RECAPTURE_ROLES,
             ("target_decode", "target_verify", "target_prefill"),
@@ -48,6 +59,78 @@ SHA = "92ca61c29ab114d27d1067f6a4e5a5b031b21b2f95a8aa783fb26bf24b0b5337"
 )
 def test_contract_names(value, expected):
     assert value == expected
+
+
+ADAPTER = Path(__file__).parent.parent
+
+
+def test_the_plugin_entry_points_carry_the_compiler_s_names():
+    # nexus-compiler's engines/sglang.json SGLANG_PLUGINS names these two.
+    expected = {
+        "compiler_engine_control": "compiler_adapter.plugin:install",
+        "compiler_sglang_steps": "compiler_adapter.step_plugin:install",
+    }
+    manifest = json.loads((ADAPTER / "manifest.json").read_text())["entry_points"]
+    assert {k: v for k, v in manifest.items() if k != "group"} == expected
+    pyproject = (ADAPTER / "pyproject.toml").read_text()
+    containerfile = (ADAPTER / "Containerfile").read_text()
+    for name, target in expected.items():
+        assert f'{name} = "{target}"' in pyproject
+        assert f"names.get('{name}') == '{target}'" in containerfile
+
+
+def _shipped_source() -> str:
+    return "\n".join(
+        path.read_text()
+        for path in sorted(ADAPTER.rglob("*.py"))
+        if not any(
+            part == "tests" or part.startswith(".")
+            for part in path.relative_to(ADAPTER).parts
+        )
+    )
+
+
+def test_the_record_schemas_are_the_compiler_s_bumped_versions():
+    # sonle5/nexus-compiler#588: each schema the adapter writes, exactly.
+    import re
+
+    assert set(re.findall(r"compiler\.[a-z_]+\.v\d+", _shipped_source())) == {
+        "compiler.sglang_engine_control.v4",
+        "compiler.sglang_hot_reload_recapture.v2",
+        "compiler.control_last_rpc.v2",
+        "compiler.sglang_hot_reload_transaction.v2",
+        "compiler.forward_watchdog.v2",
+        "compiler.forward_progress.v2",
+        "compiler.prepare_request.v2",
+        "compiler.sglang_membership.v4",
+    }
+
+
+@pytest.mark.parametrize(
+    "written", ['name="compiler-forward-watchdog",', 'f"compiler:sglang-step:r{']
+)
+def test_the_thread_and_step_marker_carry_the_compiler_s_name(written):
+    assert written in _shipped_source()
+
+
+def test_no_shipped_name_says_nexusprof():
+    # sonle5/nexus-compiler#588: only provenance lines keep the old name.
+    shipped = [
+        path
+        for path in ADAPTER.rglob("*")
+        if path.is_file()
+        and "tests" not in path.relative_to(ADAPTER).parts
+        and not any(part.startswith(".") for part in path.relative_to(ADAPTER).parts)
+        and path.suffix in {".py", ".json", ".toml", ""}
+    ]
+    assert shipped
+    left = [
+        f"{path.name}:{number}: {line.strip()}"
+        for path in shipped
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
+        if "nexusprof" in line.lower() and "ported from nexusprof" not in line.lower()
+    ]
+    assert left == []
 
 
 @pytest.mark.parametrize("job", ["", "-x", ".x", "a/b", "../a", "a b"])
@@ -126,7 +209,7 @@ def test_the_boot_capture_serves_the_banked_forward_and_records_it(banked, capsy
         "capture_calls": 1,
     }
     assert (
-        "nexusprof banked candidate active: forward " + SHA
+        "compiler banked candidate active: forward " + SHA
     ) in capsys.readouterr().err.splitlines()
 
 

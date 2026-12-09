@@ -59,4 +59,4 @@ ENV SGLANG_RUST_BUILD_MODE=never
 COPY compiler_adapter /tmp/compiler_adapter
 RUN python3 -m pip install --no-deps --no-cache-dir /tmp/compiler_adapter \
  && rm -rf /tmp/compiler_adapter \
- && python3 -c "from importlib.metadata import entry_points; names = {e.name: e.value for e in entry_points(group='sglang.srt.plugins')}; assert names.get('nexusprof_engine_control') == 'compiler_adapter.plugin:install', names; assert names.get('nexusprof_sglang_steps') == 'compiler_adapter.step_plugin:install', names"
+ && python3 -c "from importlib.metadata import entry_points; names = {e.name: e.value for e in entry_points(group='sglang.srt.plugins')}; assert names.get('compiler_engine_control') == 'compiler_adapter.plugin:install', names; assert names.get('compiler_sglang_steps') == 'compiler_adapter.step_plugin:install', names"

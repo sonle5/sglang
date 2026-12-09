@@ -49,7 +49,7 @@ def parse_request(
         or ".." in Path(forward).parts
     ):
         raise ValueError(
-            "forward must be a relative path under NEXUSPROF_ENGINE_CONTROL_DIR"
+            "forward must be a relative path under NEXUS_COMPILER_ENGINE_CONTROL_DIR"
         )
     if forward is None:
         if forward_sha256 is not None:

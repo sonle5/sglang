@@ -272,7 +272,7 @@ def install() -> None:
     worker_target = resolve_tokenizer_worker_target()
     if worker_target is None:
         print(
-            "nexusprof engine control: tokenizer worker class is not loaded "
+            "compiler engine control: tokenizer worker class is not loaded "
             "in this process; skipping its init hook",
             file=sys.stderr,
             flush=True,

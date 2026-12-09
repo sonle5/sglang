@@ -4,29 +4,29 @@ from __future__ import annotations
 
 import re
 
-SCHEMA_VERSION = "nexusprof.sglang_engine_control.v3"
+SCHEMA_VERSION = "compiler.sglang_engine_control.v4"
 
 
-RECAPTURE_SCHEMA = "nexusprof.sglang_hot_reload_recapture.v1"
+RECAPTURE_SCHEMA = "compiler.sglang_hot_reload_recapture.v2"
 
 
-ACTIVE_JOB_ENV = "NEXUSPROF_ACTIVE_JOB"
+ACTIVE_JOB_ENV = "NEXUS_COMPILER_ACTIVE_JOB"
 
 
-OUTPUT_DIR_ENV = "NEXUSPROF_ENGINE_CONTROL_DIR"
+OUTPUT_DIR_ENV = "NEXUS_COMPILER_ENGINE_CONTROL_DIR"
 
 
-MODULES_ENV = "NEXUSPROF_ENGINE_CONTROL_MODULES"
+MODULES_ENV = "NEXUS_COMPILER_ENGINE_CONTROL_MODULES"
 
 
 #: ``{"path", "sha256", "record_dir"}`` of a banked forward to serve from
 #: the boot capture on (l.339-341 final verification; banked_candidate).
-BANKED_ENV = "NEXUSPROF_BANKED_CANDIDATE"
+BANKED_ENV = "NEXUS_COMPILER_BANKED_CANDIDATE"
 
 
 #: The line a rank logs once the capture called the banked forward;
 #: nexus-compiler's banked_candidate.proof reads it from the log.
-BANKED_ACTIVATION = "nexusprof banked candidate active: forward {sha256}"
+BANKED_ACTIVATION = "compiler banked candidate active: forward {sha256}"
 
 
 _INIT_ALL_CUDA_GRAPHS_TARGET = (
@@ -34,13 +34,13 @@ _INIT_ALL_CUDA_GRAPHS_TARGET = (
 )
 
 
-BASELINE_FORWARD_ATTR = "_nexusprof_baseline_forward"
+BASELINE_FORWARD_ATTR = "_compiler_baseline_forward"
 
 
-WATCHDOG_SECONDS_ENV = "NEXUSPROF_ENGINE_CONTROL_WATCHDOG_SECONDS"
+WATCHDOG_SECONDS_ENV = "NEXUS_COMPILER_ENGINE_CONTROL_WATCHDOG_SECONDS"
 
 
-RPC_METHOD = "nexusprof_hot_reload"
+RPC_METHOD = "compiler_hot_reload"
 
 
 # How the route pauses generation around a swap: SGLang's own
@@ -52,7 +52,7 @@ RPC_METHOD = "nexusprof_hot_reload"
 SWAP_PAUSE_MODE = "in_place"
 
 
-ROUTE = "/nexusprof/hot_reload"
+ROUTE = "/compiler/hot_reload"
 
 
 HTTP_APP_PATH_ENV = "SGLANG_HTTP_SERVER_APP_PATH"
@@ -67,16 +67,16 @@ _DEFAULT_HTTP_APP_PATH = "sglang.srt.entrypoints.http_server:app"
 REPLY_TIMEOUT_S = 600.0
 
 
-LAST_RPC_SCHEMA = "nexusprof.control_last_rpc.v1"
+LAST_RPC_SCHEMA = "compiler.control_last_rpc.v2"
 
 
-TRANSACTION_SCHEMA = "nexusprof.sglang_hot_reload_transaction.v1"
+TRANSACTION_SCHEMA = "compiler.sglang_hot_reload_transaction.v2"
 
 
 DEFAULT_WATCHDOG_SECONDS = 600.0
 
 
-FORWARD_WATCHDOG_SCHEMA = "nexusprof.forward_watchdog.v1"
+FORWARD_WATCHDOG_SCHEMA = "compiler.forward_watchdog.v2"
 
 
 #: The graphs that run the target model's forward, the one a candidate
@@ -105,7 +105,7 @@ QUIESCE_SETTLE_S = 1.0
 
 # Set on a scheduler whose run_batch already reports progress, so a second
 # install() in the same process does not wrap the wrapper.
-_PROGRESS_WRITER_FLAG = "_nexusprof_progress_writer_installed"
+_PROGRESS_WRITER_FLAG = "_compiler_progress_writer_installed"
 
 
 # The file the owner writes to ask every rank to ack an op, and the cache
@@ -115,7 +115,7 @@ _PROGRESS_WRITER_FLAG = "_nexusprof_progress_writer_installed"
 _PREPARE_REQUEST_NAME = "prepare-request.json"
 
 
-_PREPARE_CACHE_ATTR = "_nexusprof_prepare_cache"
+_PREPARE_CACHE_ATTR = "_compiler_prepare_cache"
 
 
 # How long a rank's prepare ack stays good. A prepare is a promise that the

@@ -149,7 +149,7 @@ def _prepare_forward(
 def _exec_forward(prepared: dict, *, job: str, attempt: str, rank: int):
     """Execute one candidate in the fresh namespace of this rank."""
     namespace = {
-        "__name__": f"_nexusprof_forward_{job}_{attempt}_{rank}",
+        "__name__": f"_compiler_forward_{job}_{attempt}_{rank}",
         "__file__": prepared["path"],
         "__package__": None,
         "__cached__": None,

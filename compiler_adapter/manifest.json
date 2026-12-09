@@ -4,8 +4,8 @@
  "moved_from": "sonle5/nexus-compiler 4f9111b nexus_compiler/sglang_engine_control.py, sglang_step_plugin.py, sglang_http_app.py (#405)",
  "entry_points": {
   "group": "sglang.srt.plugins",
-  "nexusprof_engine_control": "compiler_adapter.plugin:install",
-  "nexusprof_sglang_steps": "compiler_adapter.step_plugin:install"
+  "compiler_engine_control": "compiler_adapter.plugin:install",
+  "compiler_sglang_steps": "compiler_adapter.step_plugin:install"
  },
  "http_app": "compiler_adapter.http_app:app",
  "tested_sglang_commits": {

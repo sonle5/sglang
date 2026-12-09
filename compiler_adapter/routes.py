@@ -66,7 +66,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
     tokenizer worker mounts this same route, and the file lock below
     serializes them.
     """
-    if getattr(app, "_nexusprof_engine_control_mounted", None) == ROUTE:
+    if getattr(app, "_compiler_engine_control_mounted", None) == ROUTE:
         return
     Body, ORJSONResponse = compat.fastapi()
 
@@ -372,11 +372,11 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
     compat.require_admin(ROUTE)
 
     @app.post(ROUTE)
-    async def nexusprof_hot_reload(body: dict = Body(...)):
+    async def compiler_hot_reload(body: dict = Body(...)):
         answer, status = await serve(body)
         return ORJSONResponse(answer, status_code=status)
 
-    app._nexusprof_engine_control_mounted = ROUTE
+    app._compiler_engine_control_mounted = ROUTE
 
 
 async def _resume(tokenizer_manager, response: dict) -> bool:
