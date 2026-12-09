@@ -18,6 +18,8 @@
 #   rust/rust-toolchain.toml pins) and installed as bundled modules, so a
 #   boot imports them without cargo or a network (rust_image/check_offline.py
 #   fails the build otherwise); then compiler_adapter.
+# - Also from this commit: test/, replacing the base's copy, so tests run in
+#   the image are this commit's.
 # Any other change to dependencies or to the AOT kernels at COMMIT is not
 # picked up; that needs a new BASE. Crates are fetched with cargo fetch
 # --locked, which checks each crate against the commit's Cargo.lock; the
@@ -34,9 +36,10 @@ RUN curl -fsSL -o /tmp/rust.tar.xz https://static.rust-lang.org/dist/rust-1.92.0
  && /tmp/rust/install.sh --prefix=/opt/rust-1.92.0 --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
  && rm -rf /tmp/rust /tmp/rust.tar.xz
 WORKDIR /sgl-workspace/sglang
-RUN rm -rf python rust
+RUN rm -rf python rust test
 COPY python python
 COPY rust rust
+COPY test test
 # No .git in the context, so setuptools_scm is given the version.
 RUN cp python/pyproject_other.toml python/pyproject.toml \
  && SGLANG_BUILD_RUST_EXTS=none SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+g${COMMIT}" \
