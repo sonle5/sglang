@@ -49,6 +49,7 @@ from sglang.srt.runtime_context import (
     get_parallel,
     get_schedule,
     get_spec,
+    is_control_broadcast_local,
 )
 from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
 
@@ -177,11 +178,14 @@ class MLPSyncBatchInfo:
     is_shutting_down: bool = False
     # This rank's listener drain state (see DPDrainColumn).
     drain_state: int = 0
+    # This rank holds a pause that waits for every DP rank (see DPPauseVote).
+    holds_pause: bool = False
 
     # some gathered elements
     tp0_info_cpu: torch.Tensor = None
     any_health_check: bool = False
     any_shutting_down: bool = False
+    all_hold_pause: bool = False
     sync_wait_seconds: float = 0.0
     global_num_tokens: list[int] = None
     global_num_tokens_for_logprob: list[int] = None
@@ -208,6 +212,7 @@ class MLPSyncBatchInfo:
                 self.attention_pairs,
                 int(self.is_shutting_down),
                 self.drain_state,
+                int(self.holds_pause),
                 # Read as the last column; new fields go before it.
                 int(departure_pending()),
             ],
@@ -231,6 +236,7 @@ class MLPSyncBatchInfo:
                 0,  # attention_pairs
                 0,  # is_shutting_down
                 DRAIN_STATE_NO_LISTENER,  # drain_state
+                1,  # holds_pause: an absent slot holds up no pause.
                 0,  # departure_pending: an absent slot cannot post an mlp_sync.
             ],
             device=device,
@@ -249,6 +255,7 @@ class MLPSyncBatchInfo:
         self.global_attention_pairs = [self.attention_pairs]
         self.any_health_check = self.is_health_check
         self.any_shutting_down = self.is_shutting_down
+        self.all_hold_pause = self.holds_pause
         if _ENABLE_METRICS_DP_ATTENTION:
             self.dp_cooperation_info = DPCooperationInfo.create(
                 self.tp0_info_cpu[:, 5].tolist()
@@ -338,6 +345,7 @@ class MLPSyncBatchInfo:
         self.any_health_check = bool(tp0_info_cpu[:, 9].max())
         self.global_attention_pairs = tp0_info_cpu[:, 10].tolist()
         self.any_shutting_down = bool(tp0_info_cpu[:, 11].max())
+        self.all_hold_pause = bool(tp0_info_cpu[:, 13].min())
         self.sync_wait_seconds = time.perf_counter() - sync_start
         if _ENABLE_METRICS_DP_ATTENTION:
             self.dp_cooperation_info = DPCooperationInfo.create(
@@ -579,6 +587,25 @@ class DPShutdownVote:
         self.any = local
 
 
+class DPPauseVote:
+    """Carries a rank's held pause through the MLP-sync gather.
+
+    Under local control broadcast each DP group takes a pause from its own
+    socket, so the groups can take it in different steps, and a group that
+    paused at once would stop gathering while the others wait in the gather.
+    So a rank holds a received pause (``PauseState.take_inputs``) and keeps
+    gathering; the gather in which every DP rank holds one releases it on every
+    rank, and all of them pause before the next step. A paused rank runs no
+    gather, so a continue needs no vote.
+    """
+
+    __slots__ = ("local", "all")
+
+    def __init__(self, local: bool) -> None:
+        self.local = local
+        self.all = local
+
+
 class DPDrainColumn:
     """Carries each attention-DP group's listener drain state through the
     MLP-sync gather.
@@ -632,6 +659,7 @@ def prepare_mlp_sync_batch_raw(
     sync_wait_carry: Optional[DPSyncWaitCarry] = None,
     shutdown_vote: Optional[DPShutdownVote] = None,
     drain_column: Optional[DPDrainColumn] = None,
+    pause_vote: Optional[DPPauseVote] = None,
 ):
     parallel = get_parallel()
     num_dp_ranks = parallel.num_dp_ranks
@@ -749,6 +777,7 @@ def prepare_mlp_sync_batch_raw(
         attention_pairs=_local_attention_pairs(local_batch),
         is_shutting_down=shutdown_vote is not None and shutdown_vote.local,
         drain_state=drain_column.local if drain_column is not None else 0,
+        holds_pause=pause_vote is not None and pause_vote.local,
     )
 
     if num_dp_ranks == 1:
@@ -765,6 +794,8 @@ def prepare_mlp_sync_batch_raw(
     metadata_ready = mlp_sync_info.tp0_info_cpu is not None
     if shutdown_vote is not None and metadata_ready:
         shutdown_vote.any = mlp_sync_info.any_shutting_down
+    if pause_vote is not None and metadata_ready:
+        pause_vote.all = mlp_sync_info.all_hold_pause
     if drain_column is not None and metadata_ready:
         drain_column.rows = mlp_sync_info.tp0_info_cpu[:, 12].tolist()
     if metadata_ready:
@@ -852,10 +883,22 @@ class SchedulerDPAttnAdapter:
     # iteration (see DPDrainColumn).
     get_drain_state: Callable[[], int] = lambda: 0
     on_drain_rows: Optional[Callable[[list[int]], None]] = None
+    # Whether this rank holds a pause, and what to do once every DP rank holds
+    # one (see DPPauseVote).
+    get_holds_pause: Callable[[], bool] = lambda: False
+    on_pause_agreed: Optional[Callable[[], None]] = None
     # Set once a gather carried this rank's own shutdown vote.
     shutdown_vote_sent: DPShutdownVoteSent = field(
         default_factory=DPShutdownVoteSent, init=False
     )
+
+    def pause_needs_vote(self) -> bool:
+        """Whether a received pause waits until every DP rank holds one: only
+        local control broadcast lets the DP groups take it in different steps,
+        and only a cross-DP gather carries the vote (see DPPauseVote)."""
+        return is_control_broadcast_local() and not should_skip_scheduler_all_gather(
+            get_parallel().num_dp_ranks
+        )
 
     def shutdown_vote_pending(self) -> bool:
         """This rank honored a ShutdownReq that no MLP-sync gather has carried yet.
@@ -888,6 +931,7 @@ class SchedulerDPAttnAdapter:
 
         shutdown_vote = DPShutdownVote(self.get_shutting_down())
         drain_column = DPDrainColumn(self.get_drain_state())
+        pause_vote = DPPauseVote(self.get_holds_pause())
         batch = prepare_mlp_sync_batch_raw(
             local_batch,
             model_runner=self.model_runner,
@@ -901,9 +945,12 @@ class SchedulerDPAttnAdapter:
             sync_wait_carry=self.sync_wait_carry,
             shutdown_vote=shutdown_vote,
             drain_column=drain_column,
+            pause_vote=pause_vote,
         )
         if drain_column.rows is not None and self.on_drain_rows is not None:
             self.on_drain_rows(drain_column.rows)
+        if pause_vote.all and self.on_pause_agreed is not None:
+            self.on_pause_agreed()
         if shutdown_vote.local:
             self.shutdown_vote_sent.value = True
         if (

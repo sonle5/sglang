@@ -4,7 +4,10 @@ import time
 from collections import deque
 from typing import Deque, List, Optional, Tuple
 
-from sglang.srt.managers.io_struct import PauseGenerationReqInput
+from sglang.srt.managers.io_struct import (
+    ContinueGenerationReqInput,
+    PauseGenerationReqInput,
+)
 
 # Pause windows kept for prefill busy accounting.
 PAUSE_WINDOWS_MAX = 1024
@@ -20,6 +23,8 @@ class PauseState:
         self._paused = False
         # Received inputs not yet dispatched, in order: a held pause and all after it.
         self._held_inputs: List = []
+        # Whether the next take_inputs dispatches the held pause.
+        self._release_held_pause = False
         # Closed pause windows a later prefill step may still overlap; not busy time.
         self._windows: Deque[Tuple[float, float]] = deque(maxlen=PAUSE_WINDOWS_MAX)
         self._window_start: Optional[float] = None
@@ -35,17 +40,31 @@ class PauseState:
         """No new batch while paused or while a pause is held."""
         return not (self._paused or self._held_inputs)
 
+    def release_held_pause(self) -> None:
+        """Let the next `take_inputs` dispatch the pause held now. With none held
+        there is nothing to release: a later pause waits for its own release."""
+        if self._held_inputs:
+            self._release_held_pause = True
+
     def take_inputs(self, received: List, *, stop_at_pause: bool) -> List:
         """Queue `received` after the held inputs and return the ones to dispatch
-        now: all of them, or with `stop_at_pause` those before the first pause,
-        which stays held with everything after it."""
+        now: all of them, or with `stop_at_pause` those before the first pause
+        that finds the engine running, which stays held with everything after it.
+        A pause that finds the engine paused has no step to wait for, so it goes."""
         self._held_inputs.extend(received)
+        release, self._release_held_pause = self._release_held_pause, False
         num_to_dispatch = len(self._held_inputs)
         if stop_at_pause:
+            paused = self._paused
             for index, req in enumerate(self._held_inputs):
-                if isinstance(req, PauseGenerationReqInput):
-                    num_to_dispatch = index
-                    break
+                if isinstance(req, ContinueGenerationReqInput):
+                    paused = False
+                elif isinstance(req, PauseGenerationReqInput) and not paused:
+                    if not release:
+                        num_to_dispatch = index
+                        break
+                    release = False
+                    paused = True
         to_dispatch = self._held_inputs[:num_to_dispatch]
         del self._held_inputs[:num_to_dispatch]
         return to_dispatch

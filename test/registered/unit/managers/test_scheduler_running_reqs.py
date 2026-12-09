@@ -315,6 +315,7 @@ class TestRunningReqsHooks(CustomTestCase):
         s.get_new_batch_prefill = lambda b: NextBatchPlan(None, b)
         s.update_running_batch = lambda b: b
         s.dp_attn_adapter = SimpleNamespace(
+            pause_needs_vote=lambda: False,
             maybe_prepare_mlp_sync_batch=lambda b, **_: b,
             maybe_convert_decode_to_extend=lambda b: b,
         )
