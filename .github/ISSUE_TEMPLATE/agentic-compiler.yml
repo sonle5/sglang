@@ -80,15 +80,6 @@ body:
     required: false
 
 - type: input
-  id: model
-  attributes:
-    label: Model
-    description: Optional. The deployment's executor model runs the session; a different model needs the deployment changed.
-    placeholder: "claude-opus-5-5"
-  validations:
-    required: false
-
-- type: input
   id: engine-commit
   attributes:
     label: Engine commit
