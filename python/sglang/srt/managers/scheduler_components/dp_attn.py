@@ -595,8 +595,9 @@ class DPPauseVote:
     paused at once would stop gathering while the others wait in the gather.
     So a rank holds a received pause (``PauseState.take_inputs``) and keeps
     gathering; the gather in which every DP rank holds one releases it on every
-    rank, and all of them pause before the next step. A paused rank runs no
-    gather, so a continue needs no vote.
+    rank, and none of them gathers again before it pauses, which a pipeline
+    stage does once its micro-batches drain. A paused rank runs no gather, so a
+    continue needs no vote.
     """
 
     __slots__ = ("local", "all")

@@ -4,7 +4,7 @@ import time
 import unittest
 from array import array
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import List, Optional, Tuple
@@ -1024,6 +1024,7 @@ class TestSchedulerPauseGeneration(CustomTestCase):
             recv_requests=lambda local_reqs=None: next(inputs, [])
         )
         scheduler._poll_timeout_aborts = MagicMock(return_value=[])
+        scheduler.dp_attn_adapter = SimpleNamespace(pause_needs_vote=lambda: False)
         events = []
 
         def process_input_requests(reqs):
@@ -1187,7 +1188,7 @@ class TestSchedulerPauseGeneration(CustomTestCase):
 
 
 class TestPauseStateHold(CustomTestCase):
-    """Which pauses `take_inputs(stop_at_pause=True)` holds. A loop that holds a
+    """Which pauses `take_inputs(needs_vote=True)` holds. A loop that holds a
     pause until every attention-DP rank holds one passes it on every pass,
     paused or not, and a paused rank runs no gather that could release one."""
 
@@ -1197,7 +1198,9 @@ class TestPauseStateHold(CustomTestCase):
         state.pause()
         inputs = [PauseGenerationReqInput(mode="in_place"), object()]
         inputs.append(ContinueGenerationReqInput(torch_empty_cache=False))
-        self.assertEqual(state.take_inputs(inputs, stop_at_pause=True), inputs)
+        self.assertEqual(
+            state.take_inputs(inputs, stop_at_pause=False, needs_vote=True), inputs
+        )
         self.assertFalse(state.holds_inputs())
 
     def test_a_pause_after_a_continue_in_one_receive_is_held(self):
@@ -1208,24 +1211,26 @@ class TestPauseStateHold(CustomTestCase):
         resume = ContinueGenerationReqInput(torch_empty_cache=False)
         pause = PauseGenerationReqInput(mode="in_place")
         self.assertEqual(
-            state.take_inputs([resume, pause], stop_at_pause=True), [resume]
+            state.take_inputs([resume, pause], stop_at_pause=False, needs_vote=True),
+            [resume],
         )
         self.assertTrue(state.holds_inputs())
 
     def test_a_release_lets_only_the_held_pause_through_on_the_next_take(self):
+        def take(received):
+            return state.take_inputs(received, stop_at_pause=False, needs_vote=True)
+
         state = PauseState()
         # An agreement reached while this rank held nothing releases no later pause.
         state.release_held_pause()
         first = PauseGenerationReqInput(mode="in_place")
         after = [object(), ContinueGenerationReqInput(torch_empty_cache=False)]
         second = PauseGenerationReqInput(mode="in_place")
-        self.assertEqual(
-            state.take_inputs([first, *after, second], stop_at_pause=True), []
-        )
+        self.assertEqual(take([first, *after, second]), [])
         state.release_held_pause()
-        self.assertEqual(state.take_inputs([], stop_at_pause=True), [first, *after])
+        self.assertEqual(take([]), [first, *after])
         # The release is spent: the next pause waits for a vote of its own.
-        self.assertEqual(state.take_inputs([], stop_at_pause=True), [])
+        self.assertEqual(take([]), [])
         self.assertTrue(state.holds_inputs())
 
 
@@ -1274,9 +1279,9 @@ def _decode_batch():
 
 
 @contextmanager
-def _two_dp_groups_with_local_broadcast(group):
+def _two_dp_groups_with_local_broadcast(group, pp_size):
     """Attention DP over two single-rank groups with local control broadcast,
-    whose MLP-sync gather runs over `group`."""
+    whose MLP-sync gather runs over `group`, in the last of `pp_size` stages."""
     parallel = SimpleNamespace(
         attn_dp_enabled=True,
         enable_dp_attention_local_control_broadcast=True,
@@ -1284,7 +1289,9 @@ def _two_dp_groups_with_local_broadcast(group):
         attn_tp_size=1,
         attn_cp_size=1,
         dwdp_size=1,
-        pp_rank=0,
+        pp_size=pp_size,
+        pp_rank=pp_size - 1,
+        pp_async_batch_depth=0,
         attn_tp_rank=0,
         attn_cp_rank=0,
         tp_group=SimpleNamespace(
@@ -1302,6 +1309,10 @@ def _two_dp_groups_with_local_broadcast(group):
         patch("sglang.srt.runtime_context.get_parallel", return_value=parallel),
         patch.object(dp_attn, "get_parallel", return_value=parallel),
         patch("sglang.srt.managers.scheduler.get_parallel", return_value=parallel),
+        patch(
+            "sglang.srt.managers.scheduler_pp_mixin.get_parallel",
+            return_value=parallel,
+        ),
         patch.object(dp_attn, "TboDPAttentionPreparer", return_value=tbo_preparer),
         patch.object(dp_attn, "world_dp_gather_enabled", return_value=False),
         patch.object(dp_attn, "check_cuda_graph_backend", return_value=False),
@@ -1316,15 +1327,86 @@ def _two_dp_groups_with_local_broadcast(group):
         yield
 
 
+# Each event loop, with the disaggregation mode and pipeline size it serves.
+_EVENT_LOOPS = {
+    "event_loop_normal": (DisaggregationMode.NULL, 1),
+    "event_loop_overlap": (DisaggregationMode.NULL, 1),
+    "event_loop_normal_disagg_decode": (DisaggregationMode.DECODE, 1),
+    "event_loop_overlap_disagg_decode": (DisaggregationMode.DECODE, 1),
+    "event_loop_normal_disagg_prefill": (DisaggregationMode.PREFILL, 1),
+    "event_loop_overlap_disagg_prefill": (DisaggregationMode.PREFILL, 1),
+    "event_loop_pp": (DisaggregationMode.NULL, 2),
+    "event_loop_pp_disagg_decode": (DisaggregationMode.DECODE, 2),
+    "event_loop_pp_disagg_prefill": (DisaggregationMode.PREFILL, 2),
+}
+
+
+class _PipelineExit(Exception):
+    """Ends a pipeline loop, which has no exit check of its own."""
+
+
+def _stub_disaggregation_queues(scheduler):
+    """The PD loops' bootstrap, preallocation and transfer queues, all empty."""
+    scheduler.chunked_reqs = IndexedReqList(ListKind.CHUNKED)
+    scheduler.enable_staging = False
+    scheduler.waiting_queue = []
+    scheduler.dp_tp_group = SimpleNamespace(world_size=1)
+    scheduler.ngram_embedding_manager = SimpleNamespace(
+        prepare_for_forward=lambda batch, chunked_req: batch
+    )
+    scheduler.disagg_decode_prealloc_queue = SimpleNamespace(
+        queue=[],
+        prefetch_prefill_dp_rank_queries=lambda: None,
+        enqueue_held_rebootstrap=lambda: None,
+    )
+    scheduler.disagg_decode_transfer_queue = SimpleNamespace(
+        queue=[], staging_handler=None
+    )
+    scheduler.process_decode_queue = lambda defer_prealloc=False: False
+    scheduler.disagg_prefill_bootstrap_queue = SimpleNamespace(
+        move_bootstrapped=lambda waiting_queue: []
+    )
+    scheduler.disagg_prefill_transfer_queue = []
+    scheduler.process_disagg_prefill_transfer_queue = lambda: None
+
+
+def _stub_last_pipeline_stage(scheduler, *, launch, process_result):
+    """The last of two pipeline stages: its socket stands for the relay from
+    the previous stage, which delivers each DP group's inputs on that group's
+    own pass."""
+    scheduler.pp_group = SimpleNamespace(is_first_rank=False, is_last_rank=True)
+    scheduler.on_idle = lambda: None
+    scheduler._pp_launch_batch = launch
+    scheduler._pp_recv_proxy_tensors = lambda: None
+    scheduler._pp_commit_send_output_work_and_preprocess_output_tensors = (
+        lambda next_first_rank_mb_id, next_mb_id: (
+            None,
+            None,
+            SimpleNamespace(synchronize=lambda: None),
+        )
+    )
+    scheduler._pp_process_batch_result = process_result
+    scheduler.process_bootstrapped_queue = lambda: None
+    scheduler.process_pending_chunked_abort = lambda: None
+    scheduler.process_prefill_chunk = lambda last_batch, running_batch: None
+    scheduler._process_hicache_events = lambda: None
+    scheduler.get_new_batch_prefill = lambda running_batch: NextBatchPlan(
+        batch_to_run=_decode_batch(), running_batch=running_batch
+    )
+    scheduler._pp_pd_get_retract_ids = lambda mb_id: None
+    scheduler._pp_pd_get_prealloc_ids = lambda: None
+    scheduler._pp_pd_get_decode_transferred_ids = lambda: None
+
+
 def _dp_group_leader(*, socket, loop_name, progress, on_paused):
     """A scheduler whose event loops, intake, pause handling and MLP-sync
-    gather are real, decoding a batch that never ends."""
+    gather are real, running a batch that never ends."""
     scheduler = Scheduler.__new__(Scheduler)
     scheduler.pause_state = socket.pause_state
     scheduler.request_receiver = socket
     scheduler.gracefully_exit = False
     scheduler.require_mlp_sync = True
-    scheduler.enable_overlap = loop_name == "event_loop_overlap"
+    scheduler.enable_overlap = "overlap" in loop_name
     scheduler.spec_algorithm = SpeculativeAlgorithm.NONE
     scheduler.tp_worker = SimpleNamespace(
         model_runner=SimpleNamespace(
@@ -1341,7 +1423,7 @@ def _dp_group_leader(*, socket, loop_name, progress, on_paused):
     scheduler.rust_server = None
     scheduler.init_dp_attn_adapter()
     scheduler.uocr_runtime = None
-    scheduler.disaggregation_mode = DisaggregationMode.NULL
+    scheduler.disaggregation_mode, _ = _EVENT_LOOPS[loop_name]
     scheduler.metrics_reporter = MagicMock()
     scheduler.invariant_checker = MagicMock()
     scheduler.running_batch = None
@@ -1354,16 +1436,23 @@ def _dp_group_leader(*, socket, loop_name, progress, on_paused):
     scheduler.process_batch_result = lambda batch, result: None
     scheduler.launch_batch_sample_if_needed = lambda result, batch: None
 
+    def increment_scheduler_iterations():
+        if scheduler.gracefully_exit:
+            raise _PipelineExit
+
     def process_input_requests(reqs):
         for req in reqs:
             if isinstance(req, PauseGenerationReqInput):
+                assert progress.unprocessed == 0, "paused with a micro-batch in flight"
                 scheduler.pause_generation(req)
                 progress.paused_after.append(progress.steps)
                 on_paused()
             else:
                 scheduler.continue_generation(req)
 
-    def get_next_batch_to_run(running_batch, last_batch):
+    def get_next_batch_to_run(
+        running_batch, last_batch=None, should_retry_storage_prefetch=True
+    ):
         batch = scheduler.dp_attn_adapter.maybe_prepare_mlp_sync_batch(_decode_batch())
         return NextBatchPlan(batch_to_run=batch, running_batch=running_batch)
 
@@ -1371,9 +1460,24 @@ def _dp_group_leader(*, socket, loop_name, progress, on_paused):
         progress.steps += 1
         scheduler.gracefully_exit = progress.steps == _TOTAL_STEPS
 
+    def launch_micro_batch(mb_id, batch, *forward_inputs):
+        run_batch(batch)
+        progress.unprocessed += 1
+        return None, None
+
+    def process_micro_batch_result(batch, result):
+        progress.unprocessed -= 1
+
+    scheduler.increment_scheduler_iterations = increment_scheduler_iterations
     scheduler.process_input_requests = process_input_requests
     scheduler.get_next_batch_to_run = get_next_batch_to_run
+    scheduler.get_next_disagg_decode_batch_to_run = get_next_batch_to_run
+    scheduler.get_next_disagg_prefill_batch_to_run = get_next_batch_to_run
     scheduler.run_batch = run_batch
+    _stub_disaggregation_queues(scheduler)
+    _stub_last_pipeline_stage(
+        scheduler, launch=launch_micro_batch, process_result=process_micro_batch_result
+    )
     return scheduler
 
 
@@ -1387,7 +1491,7 @@ def _serve_dp_group(rank, rendezvous_dir, loop_name, paused_groups):
         timeout=timedelta(seconds=30),
     )
     try:
-        progress = SimpleNamespace(steps=0, paused_after=[])
+        progress = SimpleNamespace(steps=0, unprocessed=0, paused_after=[])
 
         def on_paused():
             paused_groups[rank] = 1
@@ -1396,7 +1500,11 @@ def _serve_dp_group(rank, rendezvous_dir, loop_name, paused_groups):
         scheduler = _dp_group_leader(
             socket=socket, loop_name=loop_name, progress=progress, on_paused=on_paused
         )
-        with _two_dp_groups_with_local_broadcast(torch.distributed.group.WORLD):
+        _, pp_size = _EVENT_LOOPS[loop_name]
+        with (
+            _two_dp_groups_with_local_broadcast(torch.distributed.group.WORLD, pp_size),
+            suppress(_PipelineExit),
+        ):
             getattr(scheduler, loop_name)()
         # Both pause right after the step in which the later group took the pause.
         assert progress.paused_after == [max(_PAUSE_POLLS)], progress.paused_after
@@ -1414,11 +1522,12 @@ class TestPauseUnderLocalControlBroadcast(CustomTestCase):
         self.addCleanup(reset_context)
 
     def test_dp_groups_whose_pauses_arrive_apart_pause_at_the_same_step(self):
-        """Two attention-DP groups decoding take an in-place pause from their own
-        sockets two steps apart. Both must pause before the same step: a group
-        that paused alone would stop gathering, and the other would wait in the
-        gather, never taking its own pause."""
-        for loop_name in ("event_loop_normal", "event_loop_overlap"):
+        """Two attention-DP groups running a batch every step take an in-place
+        pause from their own sockets two steps apart. Both must pause before the
+        same step: a group that paused alone would stop gathering, and the other
+        would wait in the gather, never taking its own pause. A pipeline stage
+        also pauses only once no micro-batch is in flight."""
+        for loop_name in _EVENT_LOOPS:
             with (
                 self.subTest(loop=loop_name),
                 tempfile.TemporaryDirectory() as rendezvous_dir,

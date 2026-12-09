@@ -309,9 +309,10 @@ def _loop_worker(rank, path, level, drift_round):
             self.world_group = NS(cpu_group=dist.group.WORLD)
             self.pause_state = NS(
                 holds_inputs=lambda: False,
-                take_inputs=lambda reqs, stop_at_pause: list(reqs),
+                take_inputs=lambda reqs, stop_at_pause, needs_vote: list(reqs),
                 may_launch=lambda: True,
             )
+            self.dp_attn_adapter = NS(pause_needs_vote=lambda: False)
             self.request_receiver = NS(recv_requests=self._recv_requests)
             self.flush_wrapper = NS(prepare_pp_probe=lambda vote: False)
             self.metrics_reporter = NS(record_scheduler_active=lambda start: None)

@@ -2286,7 +2286,7 @@ class Scheduler(
             self.tick_elastic_scale()
 
             # Receive requests
-            self.ingest_requests(stop_at_pause=self.dp_attn_adapter.pause_needs_vote())
+            self.ingest_requests()
             if self.pause_state.paused:
                 self._record_scheduler_state_for_paused_engine()
                 continue
@@ -2333,7 +2333,7 @@ class Scheduler(
             self.tick_elastic_scale()
 
             # Receive requests
-            self.ingest_requests(stop_at_pause=self.dp_attn_adapter.pause_needs_vote())
+            self.ingest_requests()
             if self.pause_state.paused:
                 self._record_scheduler_state_for_paused_engine()
                 continue
@@ -2426,6 +2426,8 @@ class Scheduler(
 
         With stop_at_pause, retain the first pause that finds the engine running
         and all following inputs until the caller reaches a scheduling boundary.
+        Where a pause needs an attention-DP vote, also retain it until every DP
+        rank holds one (see DPPauseVote).
         Receiving and broadcasting continue each pass; the ranks that share a
         broadcast retain the same suffix.
 
@@ -2450,7 +2452,9 @@ class Scheduler(
         recv_start_ns = time.monotonic_ns()
         received_reqs = self.request_receiver.recv_requests(local_reqs=local_reqs)
         recv_reqs = self.pause_state.take_inputs(
-            received_reqs, stop_at_pause=stop_at_pause
+            received_reqs,
+            stop_at_pause=stop_at_pause,
+            needs_vote=self.dp_attn_adapter.pause_needs_vote(),
         )
 
         if recv_reqs:
