@@ -12,11 +12,18 @@ step's accepted tokens. Ported from nexusprof sglang_step_plugin.py
 (``_Collector``, ``install``, ``read_membership``), without ROCTx scope
 markers, request bridges and device-memory rows. The row schema is
 ``compiler.sglang_membership.v4``: v3's rows under the compiler's name.
+
+With ``NEXUS_COMPILER_SGLANG_STEP_FLUSH_SECONDS`` set, the step path only
+queues its rows. A daemon thread in each process writes them, flushing and
+fsyncing every that many seconds and at exit, so no file I/O falls inside
+the bracket (sonle5/sglang#37). Without it each row is written as it comes.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
+import math
 import os
 import threading
 import time
@@ -27,6 +34,7 @@ from . import compat
 
 SCHEMA_VERSION = "compiler.sglang_membership.v4"
 OUTPUT_DIR_ENV = "NEXUS_COMPILER_SGLANG_STEP_DIR"
+FLUSH_ENV = "NEXUS_COMPILER_SGLANG_STEP_FLUSH_SECONDS"
 MAX_PENDING_STEPS = 1024
 _STEP_TARGET = "sglang.srt.managers.scheduler.Scheduler.run_batch"
 _RESULT_TARGET = "sglang.srt.managers.scheduler.Scheduler.process_batch_result"
@@ -175,7 +183,7 @@ def _result_fields(result, decode_rows, speculative) -> tuple[dict, str | None]:
 class _Collector:
     """Append one scheduler process's step rows to one JSONL file."""
 
-    def __init__(self, output_dir, *, rank_provider=_rank_fields):
+    def __init__(self, output_dir, *, rank_provider=_rank_fields, flush_seconds=None):
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -183,6 +191,12 @@ class _Collector:
         self._pid = None
         self._pending: dict[int, dict] = {}
         self._evictions = 0
+        self._flush_seconds = flush_seconds
+        self._queued: list[tuple[Path, str]] = []
+        self._files: dict[Path, int] = {}
+        self._write_lock = threading.Lock()
+        if flush_seconds is not None:
+            atexit.register(self._flush)
 
     def _next(self) -> tuple[int, str, int]:
         with self._lock:
@@ -190,6 +204,17 @@ class _Collector:
                 self._pid, self._nonce = os.getpid(), uuid.uuid4().hex
                 self._sequence, self._evictions = 0, 0
                 self._pending.clear()
+                if self._flush_seconds is not None:
+                    # The parent writes the rows it queued, and its flusher
+                    # thread did not survive the fork: this process starts
+                    # its own, with its own files and write lock.
+                    self._queued.clear()
+                    self._files, self._write_lock = {}, threading.Lock()
+                    threading.Thread(
+                        target=self._flush_every,
+                        name="compiler-step-flush",
+                        daemon=True,
+                    ).start()
             sequence = self._sequence
             self._sequence += 1
             return self._pid, self._nonce, sequence
@@ -197,8 +222,40 @@ class _Collector:
     def _append(self, row: dict) -> None:
         path = self.output_dir / f"sglang-p{row['pid']}-{row['process_nonce']}.jsonl"
         line = json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n"
+        if self._flush_seconds is not None:
+            with self._lock:
+                self._queued.append((path, line))
+            return
         with self._lock, path.open("a", encoding="utf-8") as stream:
             stream.write(line)
+
+    def _flush_every(self) -> None:
+        while True:
+            time.sleep(self._flush_seconds)
+            self._flush()
+
+    def _flush(self) -> None:
+        """Append the queued rows, each file opened once, then fsync it."""
+        if self._pid != os.getpid():  # this process queued no row
+            return
+        with self._write_lock:
+            with self._lock:
+                queued, self._queued = self._queued, []
+            lines: dict[Path, list[str]] = {}
+            for path, line in queued:
+                lines.setdefault(path, []).append(line)
+            for path, rows in lines.items():
+                try:
+                    if path not in self._files:
+                        self._files[path] = os.open(
+                            path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666
+                        )
+                    data = memoryview("".join(rows).encode("utf-8"))
+                    while data:
+                        data = data[os.write(self._files[path], data) :]
+                    os.fsync(self._files[path])
+                except Exception:  # a failed write drops its rows, as before
+                    pass
 
     def _row(self, event: str, pid, nonce, sequence, **fields) -> dict:
         return {
@@ -333,9 +390,15 @@ def install() -> None:
     destination = os.environ.get(OUTPUT_DIR_ENV)
     if _installed or not destination:
         return
+    flush = os.environ.get(FLUSH_ENV)
+    flush_seconds = float(flush) if flush else None
+    if flush_seconds is not None and not (
+        math.isfinite(flush_seconds) and flush_seconds > 0
+    ):
+        raise ValueError(f"{FLUSH_ENV}={flush!r} is not a positive number of seconds")
     HookRegistry, HookType = compat.hooks()
 
-    collector = _Collector(destination)
+    collector = _Collector(destination, flush_seconds=flush_seconds)
     HookRegistry.register(
         _STEP_TARGET,
         lambda original, *a, **k: collector.around_run_batch(original, *a, **k),
