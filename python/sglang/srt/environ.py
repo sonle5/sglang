@@ -482,6 +482,14 @@ class Envs:
     # ===================================================================
     SGLANG_TEST_STUCK_DETOKENIZER = EnvFloat(0)
     SGLANG_TEST_STUCK_DP_CONTROLLER = EnvFloat(0)
+    # --load-balance-method prefix_affinity: token-block size of the prefix
+    # index, its LRU capacity in blocks, the matched blocks needed to follow a
+    # prefix, and how many more requests than the least-loaded rank the owner
+    # may hold and still be chosen.
+    SGLANG_DP_PREFIX_AFFINITY_BLOCK = EnvInt(256)
+    SGLANG_DP_PREFIX_AFFINITY_CAPACITY = EnvInt(1 << 20)
+    SGLANG_DP_PREFIX_AFFINITY_MIN_BLOCKS = EnvInt(4)
+    SGLANG_DP_PREFIX_AFFINITY_SLACK = EnvInt(8)
     SGLANG_TEST_STUCK_SCHEDULER_INIT = EnvFloat(0)
     SGLANG_TEST_STUCK_TOKENIZER = EnvFloat(0)
     SGLANG_TEST_CRASH_AFTER_STREAM_OUTPUTS = EnvInt(0)
