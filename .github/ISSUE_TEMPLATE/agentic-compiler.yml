@@ -8,7 +8,7 @@ body:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
       The session's inputs come from this issue alone. The fixed parts read the **Launch command**, **Traffic**, **Hardware**,
-      **GPUs**, **GPU-hour budget**, **Token budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
+      **GPUs**, **GPU-hour budget**, optional **Token budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
       the agent never writes them. The session runs on the named Cluster,
       else on the first connected cluster that serves the Hardware chip. A missing or invalid value fails the session start with a
       message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the supplied one, else it builds one)
@@ -74,10 +74,10 @@ body:
   id: tokens
   attributes:
     label: Token budget
-    description: "The session's model tokens, as `input N / output M`: two whole numbers above 0, one for input and one for output, as the model proxy meters them. Input counts cache reads. The fixed parts record both as the session's token budget (nexus-compiler#482)."
+    description: "Optional. The session's model tokens, as `input N / output M`: two whole numbers above 0, one for input and one for output, as the model proxy meters them. Input counts cache reads. The fixed parts record both as the session's token budget (nexus-compiler#482). Leave empty for no limit: the model proxy still meters and records the session's tokens."
     placeholder: "input 40000000 / output 2000000"
   validations:
-    required: true
+    required: false
 
 - type: input
   id: engine-commit
