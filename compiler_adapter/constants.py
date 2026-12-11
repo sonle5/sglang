@@ -103,6 +103,14 @@ PROGRESS_GATE_TIMEOUT_S = 90.0
 QUIESCE_SETTLE_S = 1.0
 
 
+# How often a rank rewrites its progress record when only its counter and
+# gauges changed (sonle5/sglang#37). A change of idle, paused or the prepare
+# op is written at once. Four rewrites a second keep an idle rank's record
+# fresh for the relay gate (polled every 0.5 s) and stay well inside
+# QUIESCE_SETTLE_S, so a counter still moving shows in quiesce's second read.
+PROGRESS_INTERVAL_S = 0.25
+
+
 # Set on a scheduler whose run_batch already reports progress, so a second
 # install() in the same process does not wrap the wrapper.
 _PROGRESS_WRITER_FLAG = "_compiler_progress_writer_installed"

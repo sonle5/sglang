@@ -14,6 +14,7 @@ from .constants import (
     PREPARE_POLL_S,
     PREPARE_TIMEOUT_S,
     PREPARE_TTL_S,
+    PROGRESS_INTERVAL_S,
     QUIESCE_SETTLE_S,
 )
 from .errors import ControlRefusal
@@ -45,10 +46,39 @@ def install_forward_progress_writer(
     """
     if getattr(scheduler, _PROGRESS_WRITER_FLAG, False):
         return
+    # sonle5/sglang#37: the hooks below fire on every step and every empty
+    # loop, about 1,100 times a second on an idle engine, and on a node
+    # that mounts the run root over NFS every rewrite is a network round
+    # trip. A record whose idle, paused and prepare op are unchanged is
+    # rewritten at most every PROGRESS_INTERVAL_S; a change is written at
+    # once.
+    interval_ns = int(PROGRESS_INTERVAL_S * 1e9)
+    written = {}
 
     def write_progress():
         try:
-            _write_step_progress(scheduler, output_dir=output_dir, rank=rank, pid=pid)
+            now = time.monotonic_ns()
+            # SGLang's own pause flag, as this scheduler holds it. The
+            # tokenizer's pause_generation returns once the request is
+            # sent, not once the schedulers took it, so this is how the
+            # route knows.
+            paused = scheduler.pause_state.paused is True
+            # An ack counts only from a paused rank (read_prepared), so the
+            # request is checked only then, never on a serving step.
+            prepare = _pending_prepare(scheduler, output_dir) if paused else None
+            state = (scheduler.is_fully_idle(), paused, prepare and prepare["op"])
+            if state == written.get("state") and now - written["ns"] < interval_ns:
+                return
+            _write_step_progress(
+                scheduler,
+                output_dir=output_dir,
+                rank=rank,
+                pid=pid,
+                idle=state[0],
+                paused=paused,
+                prepare=prepare,
+            )
+            written.update(state=state, ns=now)
         except Exception:
             # Never let evidence-keeping break the serving path.
             pass
@@ -112,18 +142,17 @@ def install_forward_progress_writer(
     setattr(scheduler, _PROGRESS_WRITER_FLAG, True)
 
 
-def _write_step_progress(scheduler, *, output_dir, rank: int, pid: int):
+def _write_step_progress(
+    scheduler, *, output_dir, rank: int, pid: int, idle, paused: bool, prepare
+):
     """One progress record, written by the rank itself."""
     record = {
         "schema_version": "compiler.forward_progress.v2",
         "rank": rank,
         "pid": pid,
         "forward_ct": scheduler.forward_ct,
-        "idle": scheduler.is_fully_idle(),
-        # SGLang's own pause flag, as this scheduler holds it. The
-        # tokenizer's pause_generation returns once the request is sent,
-        # not once the schedulers took it, so this is how the route knows.
-        "paused": scheduler.pause_state.paused is True,
+        "idle": idle,
+        "paused": paused,
         "monotonic_ns": time.monotonic_ns(),
         # run_batch increments forward_ct before dispatching the complete
         # worker call. Draft and target-verify work inside that call.
@@ -142,7 +171,6 @@ def _write_step_progress(scheduler, *, output_dir, rank: int, pid: int):
         # progress record down with it: the counter is what the watchdog
         # and quiesce read, and losing it would read as a wedged engine.
         record["gauges_error"] = repr(error)
-    prepare = _pending_prepare(scheduler, output_dir)
     if prepare is not None:
         record["prepared"] = prepare
     _write_record(Path(output_dir) / "progress" / f"rank-{rank}.json", record)
@@ -169,9 +197,9 @@ def request_prepare(output_dir, op: str) -> None:
 def _pending_prepare(scheduler, output_dir) -> dict | None:
     """This rank's ack for the op it was last asked to prepare."""
     path = Path(output_dir) / _PREPARE_REQUEST_NAME
-    # Stat before read. This runs on every decode step, and a decode step
-    # in r22 was 7-10 ms, so the cheap check has to be the common one: the
-    # file is absent or unchanged except in the moments around a swap.
+    # Stat before read. This runs on every pass of a paused loop, so the
+    # cheap check has to be the common one: the file is absent or
+    # unchanged except in the moments around a swap.
     try:
         stamp = path.stat().st_mtime_ns
     except OSError:

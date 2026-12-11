@@ -901,6 +901,180 @@ def test_a_paused_loop_acks_from_its_iteration_counter(tmp_path):
     ) == {"op": "op-1", "prepared": [3]}
 
 
+INTERVAL_NS = int(constants.PROGRESS_INTERVAL_S * 1e9)
+
+
+def _throttled(tmp_path, monkeypatch):
+    """A rank with the progress writer installed, on a clock the test moves.
+
+    Returns the scheduler, its idle flag, the clock, the progress records
+    written and the times the prepare request was checked.
+    """
+    clock = [10**12]
+    monkeypatch.setattr(
+        progress,
+        "time",
+        SimpleNamespace(
+            monotonic_ns=lambda: clock[0], monotonic=lambda: clock[0] / 1e9
+        ),
+    )
+    written, checked = [], []
+    write, pending = progress._write_record, progress._pending_prepare
+
+    def counted_write(path, record):
+        if path.name == "rank-0.json":
+            written.append(record)
+        write(path, record)
+
+    def counted_pending(scheduler, output_dir):
+        checked.append(clock[0])
+        return pending(scheduler, output_dir)
+
+    monkeypatch.setattr(progress, "_write_record", counted_write)
+    monkeypatch.setattr(progress, "_pending_prepare", counted_pending)
+    idle = SimpleNamespace(value=False)
+    scheduler = SimpleNamespace(
+        forward_ct=0,
+        is_fully_idle=lambda: idle.value,
+        pause_state=SimpleNamespace(paused=False),
+        on_idle=lambda: None,
+        increment_scheduler_iterations=lambda: None,
+    )
+
+    def run_batch(batch):
+        scheduler.forward_ct += 1
+
+    scheduler.run_batch = run_batch
+    progress.install_forward_progress_writer(
+        scheduler, output_dir=tmp_path, rank=0, pid=1
+    )
+    return scheduler, idle, clock, written, checked
+
+
+def test_a_stepping_rank_rewrites_its_record_at_most_once_per_interval(
+    tmp_path, monkeypatch
+):
+    """sonle5/sglang#37: on NFS every rewrite is a round trip, and run_batch
+    fires on every step. A serving step also never checks the prepare
+    request, since only a paused rank's ack counts."""
+    scheduler, _, clock, written, checked = _throttled(tmp_path, monkeypatch)
+    start = clock[0]
+    for _ in range(5):
+        scheduler.run_batch(None)
+        clock[0] += INTERVAL_NS // 10
+    clock[0] = start + INTERVAL_NS - 1
+    scheduler.run_batch(None)
+    assert [record["forward_ct"] for record in written] == [1]
+    clock[0] = start + INTERVAL_NS
+    scheduler.run_batch(None)
+    assert [record["forward_ct"] for record in written] == [1, 7]
+    assert json.loads((tmp_path / "progress" / "rank-0.json").read_text())[
+        "forward_ct"
+    ] == 7
+    assert checked == []
+
+
+def test_a_change_of_idle_paused_or_prepare_op_is_written_at_once(
+    tmp_path, monkeypatch
+):
+    scheduler, idle, clock, written, checked = _throttled(tmp_path, monkeypatch)
+    scheduler.run_batch(None)
+    clock[0] += 1
+    idle.value = True
+    scheduler.on_idle()
+    assert [(record["idle"], record["paused"]) for record in written] == [
+        (False, False),
+        (True, False),
+    ]
+    # An idle rank stands still, so only the interval refreshes its record:
+    # the relay gate reads a fresh one as proof the rank is not wedged.
+    went_idle = clock[0]
+    clock[0] = went_idle + INTERVAL_NS - 1
+    scheduler.on_idle()
+    assert len(written) == 2
+    clock[0] = went_idle + INTERVAL_NS
+    scheduler.on_idle()
+    assert len(written) == 3 and written[-1]["monotonic_ns"] == went_idle + INTERVAL_NS
+    assert checked == []
+
+    clock[0] += 1
+    scheduler.pause_state.paused = True
+    scheduler.increment_scheduler_iterations()
+    assert written[-1]["paused"] is True and "prepared" not in written[-1]
+    clock[0] += 1
+    progress.request_prepare(tmp_path, "op-1")
+    scheduler.increment_scheduler_iterations()
+    assert written[-1]["prepared"] == {"op": "op-1", "monotonic_ns": clock[0]}
+    assert len(written) == 5 and len(checked) == 2
+
+    clock[0] += 1
+    scheduler.pause_state.paused = False
+    scheduler.on_idle()
+    assert written[-1]["paused"] is False and "prepared" not in written[-1]
+    clock[0] += INTERVAL_NS
+    scheduler.on_idle()
+    scheduler.run_batch(None)
+    assert len(written) == 7 and len(checked) == 2
+
+
+def test_quiesce_prepare_and_the_relay_gate_read_the_throttled_records(
+    tmp_path, monkeypatch
+):
+    scheduler, idle, clock, _, _ = _throttled(tmp_path, monkeypatch)
+
+    def loop(seconds):
+        """The scheduler's loop for ``seconds``, one pass a millisecond."""
+        for _ in range(round(seconds * 1000)):
+            clock[0] += 1_000_000
+            if scheduler.pause_state.paused:
+                scheduler.increment_scheduler_iterations()
+            elif idle.value:
+                scheduler.on_idle()
+            else:
+                scheduler.run_batch(None)
+
+    loop(0.5)
+    # The route's swap: SGLang pauses in place (the batch stays), quiesce
+    # and prepare read the records, the commit goes out, generation resumes.
+    scheduler.pause_state.paused = True
+    stepped = scheduler.forward_ct
+    assert progress.verify_quiesced(tmp_path, [0], sleep=loop) == {0: stepped}
+    assert progress.await_prepared(tmp_path, [0], "op-1", sleep=loop) == {
+        "op": "op-1",
+        "prepared": [0],
+    }
+    progress.clear_prepare_request(tmp_path)
+    baseline = relay.read_forward_progress(tmp_path, range(1))
+    acknowledged = clock[0]
+    scheduler.pause_state.paused = False
+    idle.value = True
+    loop(0.001)
+
+    def gate():
+        return asyncio.run(
+            relay._gate_on_forward_progress(
+                output_dir=tmp_path,
+                ranks=1,
+                baseline=baseline,
+                acknowledged_after_ns=acknowledged,
+                timeout_seconds=0,
+            )
+        )
+
+    assert gate()["evidence"] == {"0": "fresh_idle"}
+    # A collective RPC sent to an idle, unpaused engine (flush_cache)
+    # changes no state, so only the interval's rewrite can prove the rank
+    # left the barrier.
+    baseline = relay.read_forward_progress(tmp_path, range(1))
+    acknowledged = clock[0]
+    loop(constants.PROGRESS_INTERVAL_S / 2)
+    with pytest.raises(errors.ControlDeliveryError, match="rank 0 did not step"):
+        gate()
+    loop(constants.PROGRESS_INTERVAL_S / 2)
+    assert gate()["evidence"] == {"0": "fresh_idle"}
+    assert scheduler.forward_ct == stepped
+
+
 class Attention:
     def __init__(self):
         self.alt_streams = None

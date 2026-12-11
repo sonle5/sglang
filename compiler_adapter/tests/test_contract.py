@@ -39,6 +39,7 @@ SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
         (constants.MODULES_ENV, "NEXUS_COMPILER_ENGINE_CONTROL_MODULES"),
         (constants.BANKED_ENV, "NEXUS_COMPILER_BANKED_CANDIDATE"),
         (step_plugin.OUTPUT_DIR_ENV, "NEXUS_COMPILER_SGLANG_STEP_DIR"),
+        (step_plugin.FLUSH_ENV, "NEXUS_COMPILER_SGLANG_STEP_FLUSH_SECONDS"),
         (constants.BASELINE_FORWARD_ATTR, "_compiler_baseline_forward"),
         (constants.RPC_METHOD, "compiler_hot_reload"),
         (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
