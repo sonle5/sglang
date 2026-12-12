@@ -4,9 +4,9 @@ plugin loader as each boot asks for plugins."""
 
 import importlib.metadata
 import importlib.util
+import json
 import os
 import sys
-import tomllib
 import types
 from pathlib import Path
 
@@ -48,11 +48,15 @@ LOADER = {
     "sglang.srt.plugins.hook_registry": "plugins/hook_registry.py",
     "sglang.srt.plugins": "plugins/__init__.py",
 }
-# The entry points an image installs: this adapter's, as its pyproject
-# declares them, and another plugin's.
-PYPROJECT = tomllib.loads((Path(plugin.__file__).parent / "pyproject.toml").read_text())
+# The entry points an image installs: this adapter's, as its manifest names
+# them (test_contract pins them to its pyproject), and another plugin's.
+MANIFEST = json.loads((Path(plugin.__file__).parent / "manifest.json").read_text())
 INSTALLED = {
-    **PYPROJECT["project"]["entry-points"]["sglang.srt.plugins"],
+    **{
+        name: target
+        for name, target in MANIFEST["entry_points"].items()
+        if name != "group"
+    },
     "another_plugin": "os:getcwd",
 }
 # nexus-compiler's control boots ask for every installed plugin (#608); a
