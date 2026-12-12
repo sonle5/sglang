@@ -458,26 +458,6 @@ def _query_numa_node_for_gpu(device_id: int):
             pass  # Ignore shutdown errors
 
 
-#: Where the kernel lists PCI devices; a test points it at a fake sysfs.
-_PCI_DEVICES = Path("/sys/bus/pci/devices")
-
-
-def hip_numa_node(device_id: int) -> Optional[int]:
-    """The NUMA node of HIP device ``device_id`` (a logical index), as the
-    kernel reads it for the device's PCI function 0 in sysfs; None where it
-    reads none (-1) or has no such device."""
-    properties = torch.cuda.get_device_properties(device_id)
-    address = (
-        f"{properties.pci_domain_id:04x}:{properties.pci_bus_id:02x}:"
-        f"{properties.pci_device_id:02x}.0"
-    )
-    try:
-        node = int((_PCI_DEVICES / address / "numa_node").read_text())
-    except (OSError, ValueError):
-        return None
-    return node if node >= 0 else None
-
-
 def init_threads_binding(
     *,
     numa_index: int,

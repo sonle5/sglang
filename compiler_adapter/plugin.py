@@ -10,11 +10,13 @@ import time
 from pathlib import Path
 
 from . import compat
+from .affinity import around_set_gpu_proc_affinity
 from .constants import (
     _HANDLE_RPC_TARGET,
     _HTTP_SETUP_TARGET,
     _INIT_ALL_CUDA_GRAPHS_TARGET,
     _SCHEDULER_INIT_TARGET,
+    _SET_GPU_PROC_AFFINITY_TARGET,
     _TOKENIZER_WORKER_INIT_TARGET,
     BANKED_ENV,
     LAST_RPC_SCHEMA,
@@ -53,14 +55,24 @@ def _allowed_prefixes() -> tuple[str, ...]:
 
 
 def install() -> None:
-    """``sglang.srt.plugins`` entry point; opt in with an output directory.
+    """``sglang.srt.plugins`` entry point.
 
-    A banked forward (``BANKED_ENV``) alone installs only the boot-capture
-    hook that serves it, without the control route.
+    Every boot binds each rank to its GPU's CPU socket (``affinity``), with
+    or without either variable below: a published launch runs placed as the
+    controlled ones do. Engine control is opted into with an output
+    directory; a banked forward (``BANKED_ENV``) alone installs only the
+    boot-capture hook that serves it, without the control route.
     """
     global _installed
+    if _installed:
+        return
+    HookRegistry, HookType = compat.hooks()
+    HookRegistry.register(
+        _SET_GPU_PROC_AFFINITY_TARGET, around_set_gpu_proc_affinity, HookType.AROUND
+    )
     destination = os.environ.get(OUTPUT_DIR_ENV)
-    if _installed or not (destination or os.environ.get(BANKED_ENV)):
+    if not (destination or os.environ.get(BANKED_ENV)):
+        _installed = True
         return
     # A swapped-in forward is loaded from source the compiler rewrites in
     # place; a cached .pyc beside it could be newer than an edit within
@@ -69,8 +81,6 @@ def install() -> None:
     # spawns.
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     sys.dont_write_bytecode = True
-
-    HookRegistry, HookType = compat.hooks()
 
     if os.environ.get(BANKED_ENV):
         HookRegistry.register(

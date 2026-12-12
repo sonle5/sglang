@@ -142,6 +142,12 @@ def torch():
     return torch
 
 
+def numa_bind_to_node():
+    from sglang.srt.utils.numa_utils import numa_bind_to_node
+
+    return numa_bind_to_node
+
+
 def torch_distributed():
     import torch.distributed as dist
 

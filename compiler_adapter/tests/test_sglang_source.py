@@ -164,6 +164,7 @@ HOOK_TARGETS = [
     constants._HANDLE_RPC_TARGET,
     constants._HTTP_SETUP_TARGET,
     constants._TOKENIZER_WORKER_INIT_TARGET,
+    constants._SET_GPU_PROC_AFFINITY_TARGET,
     step_plugin._STEP_TARGET,
     step_plugin._RESULT_TARGET,
 ]
@@ -182,6 +183,28 @@ def test_every_hook_target_resolves_in_the_fork(target):
         assert _defined(module, ".".join(parts[split:])), target
         return
     raise AssertionError(f"no module of {target} is in {PYTHON}")
+
+
+def _first_calls(function: ast.FunctionDef) -> dict[str, int]:
+    """The first line on which ``function`` calls each plain name."""
+    lines = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            lines[node.func.id] = min(lines.get(node.func.id, node.lineno), node.lineno)
+    return lines
+
+
+def test_the_affinity_call_runs_after_the_hooks_apply_and_before_the_model():
+    # The affinity hook places a rank only if SGLang applies the plugins'
+    # hooks before its scheduler process calls set_gpu_proc_affinity, and
+    # that call comes before the Scheduler, which loads the model.
+    tree = ast.parse(_module_file("sglang.srt.managers.scheduler").read_text())
+    functions = _names(tree.body)
+    run = _first_calls(functions["run_scheduler_process"])
+    assert run["load_plugins"] < run["configure_scheduler_process"] < run["Scheduler"]
+    assert "set_gpu_proc_affinity" in _first_calls(
+        functions["configure_scheduler_process"]
+    )
 
 
 def test_the_worker_hook_names_the_class_the_fork_builds():
