@@ -8,10 +8,10 @@ from that directory only.
 It holds two things:
 
 - **The adapter** (the Python package): hot reload of the forward, graph
-  recapture, restore and step records, loaded by SGLang through the
-  `sglang.srt.plugins` entry points. nexus-compiler reaches it only through
-  the contract in its `nexus_compiler/engines/ADAPTER.md`; it has no say in
-  how a session runs.
+  recapture, restore, step records and each rank's CPU socket, loaded by
+  SGLang through the `sglang.srt.plugins` entry points. nexus-compiler
+  reaches it only through the contract in its
+  `nexus_compiler/engines/ADAPTER.md`; it has no say in how a session runs.
 - **The setup-image recipe** (`Containerfile`, `rust_image/`): packaging, not
   adapting. It turns this repository at a commit into a bootable image, as
   `docker/rocm.Dockerfile` does for upstream (where aiter is pinned and

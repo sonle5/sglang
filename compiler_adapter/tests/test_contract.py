@@ -272,14 +272,20 @@ def _install(monkeypatch, env: dict) -> dict:
     return registered
 
 
-def test_a_banked_forward_alone_installs_only_the_boot_capture_hook(monkeypatch):
+def test_a_banked_forward_alone_installs_the_boot_capture_hook_without_control(
+    monkeypatch,
+):
     assert _install(monkeypatch, {constants.BANKED_ENV: "{}"}) == {
-        constants._INIT_ALL_CUDA_GRAPHS_TARGET: "around"
+        constants._SET_GPU_PROC_AFFINITY_TARGET: "around",
+        constants._INIT_ALL_CUDA_GRAPHS_TARGET: "around",
     }
 
 
-def test_install_without_either_variable_installs_nothing(monkeypatch):
-    assert _install(monkeypatch, {}) == {}
+def test_install_without_either_variable_installs_only_the_affinity_hook(monkeypatch):
+    # A published launch is placed as a controlled boot is (affinity.py).
+    assert _install(monkeypatch, {}) == {
+        constants._SET_GPU_PROC_AFFINITY_TARGET: "around"
+    }
 
 
 def test_engine_control_hooks_the_scheduler_rpc_handler(monkeypatch, tmp_path):
@@ -288,6 +294,7 @@ def test_engine_control_hooks_the_scheduler_rpc_handler(monkeypatch, tmp_path):
     # so its init hook is skipped.
     monkeypatch.delitem(sys.modules, "sglang.srt.server_args", raising=False)
     assert _install(monkeypatch, {constants.OUTPUT_DIR_ENV: str(tmp_path)}) == {
+        constants._SET_GPU_PROC_AFFINITY_TARGET: "around",
         constants._SCHEDULER_INIT_TARGET: "after",
         constants._HANDLE_RPC_TARGET: "around",
         constants._HTTP_SETUP_TARGET: "before",

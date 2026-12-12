@@ -161,6 +161,11 @@ _TOKENIZER_WORKER_INIT_TARGET = (
 )
 
 
+# SGLANG_SET_CPU_AFFINITY's call, made in each scheduler process after the
+# plugins load and before the model loads (affinity.py).
+_SET_GPU_PROC_AFFINITY_TARGET = "sglang.srt.utils.process.set_gpu_proc_affinity"
+
+
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
