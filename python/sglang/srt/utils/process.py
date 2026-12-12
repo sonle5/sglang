@@ -192,6 +192,21 @@ def delete_directory(dirpath):
 
 
 def set_gpu_proc_affinity(gpu_id: int):
+    from sglang.srt.utils.device import is_hip
+
+    if is_hip():
+        # Bind to the GPU's own NUMA node, its socket's CPUs and memory, not to
+        # a slice of all host CPUs whatever the GPU.
+        from sglang.srt.utils.numa_utils import hip_numa_node, numa_bind_to_node
+
+        node = hip_numa_node(gpu_id)
+        if node is not None:
+            numa_bind_to_node(node)
+            logger.info(
+                f"Process {os.getpid()} gpu_id {gpu_id} is bound to NUMA node {node}"
+            )
+            return
+
     # current process
     pid = os.getpid()
     p = psutil.Process(pid)

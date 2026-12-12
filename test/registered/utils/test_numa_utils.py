@@ -2,10 +2,12 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, call, patch
 
 from sglang.srt.utils.numa_utils import (
     _create_numactl_executable,
@@ -14,6 +16,7 @@ from sglang.srt.utils.numa_utils import (
     configure_subprocess,
     numa_bind_to_node,
 )
+from sglang.srt.utils.process import set_gpu_proc_affinity
 from sglang.test.ci.ci_register import register_cpu_ci, register_cuda_ci
 
 register_cpu_ci(est_time=6, suite="base-a-test-cpu")
@@ -109,6 +112,81 @@ class TestNumaBindIntersection(unittest.TestCase):
 
         mock_setaff.assert_not_called()
         lib.numa_set_preferred.assert_not_called()
+
+
+class TestHipRankBindsToItsGpuNumaNode(unittest.TestCase):
+    """SGLANG_SET_CPU_AFFINITY on ROCm binds each rank to its own GPU's NUMA
+    node, read from the GPU's PCI device in a fake sysfs, instead of a slice
+    of all host CPUs."""
+
+    # GPU 0 sits on node 1 and GPU 1 on node 0; GPU 2's node reads -1 and
+    # GPU 3 has no sysfs entry. 64 cores, 128 threads, 8 ranks on the node.
+    BUSES = {0: 0x05, 1: 0x75, 2: 0xF5, 3: 0x95}
+    NODES = {
+        "0000:05:00.0": 1,
+        "0000:05:00.1": 0,  # another function of GPU 0's device
+        "0000:75:00.0": 0,
+        "0000:f5:00.0": -1,
+    }
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        sysfs = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for address, node in self.NODES.items():
+            (sysfs / address).mkdir()
+            (sysfs / address / "numa_node").write_text(f"{node}\n")
+        stack.enter_context(patch("sglang.srt.utils.numa_utils._PCI_DEVICES", sysfs))
+        stack.enter_context(
+            patch(
+                "torch.cuda.get_device_properties",
+                side_effect=lambda gpu: SimpleNamespace(
+                    pci_domain_id=0, pci_bus_id=self.BUSES[gpu], pci_device_id=0
+                ),
+            )
+        )
+        self.hip = stack.enter_context(
+            patch("sglang.srt.utils.device.is_hip", return_value=True)
+        )
+        self.bind = stack.enter_context(
+            patch("sglang.srt.utils.numa_utils.numa_bind_to_node")
+        )
+        self.psutil = stack.enter_context(patch("sglang.srt.utils.process.psutil"))
+        self.psutil.cpu_count.side_effect = lambda logical=True: 128 if logical else 64
+        stack.enter_context(
+            patch(
+                "sglang.srt.utils.process.get_parallel",
+                return_value=SimpleNamespace(nnodes=1, pp_size=1, tp_size=8),
+            )
+        )
+
+    def _slices(self):
+        return [
+            c.args[0]
+            for c in self.psutil.Process.return_value.cpu_affinity.call_args_list
+            if c.args
+        ]
+
+    def test_each_rank_binds_to_its_gpu_numa_node(self):
+        set_gpu_proc_affinity(0)
+        set_gpu_proc_affinity(1)
+        self.assertEqual(self.bind.call_args_list, [call(1), call(0)])
+        self.assertEqual(self._slices(), [])
+
+    def test_a_gpu_without_a_numa_node_keeps_its_slice_of_host_cpus(self):
+        set_gpu_proc_affinity(2)
+        set_gpu_proc_affinity(3)
+        self.bind.assert_not_called()
+        self.assertEqual(
+            self._slices(),
+            [[*range(16, 24), *range(80, 88)], [*range(24, 32), *range(88, 96)]],
+        )
+
+    def test_other_platforms_keep_the_slice(self):
+        self.hip.return_value = False
+        set_gpu_proc_affinity(1)
+        self.bind.assert_not_called()
+        self.assertEqual(self._slices(), [[*range(8, 16), *range(72, 80)]])
 
 
 def _run_result(returncode, stderr=b""):
