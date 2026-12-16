@@ -1303,7 +1303,13 @@ def _bt_search(b, m, n, k, sa, base_name):
 
 def _bt_pick(b, m, n, k, x_scale_k=32, w_scale_n=32, w_scale_k=32, x_scale_transposed=False):
     base = _BG_ORIG_PICK(b, m, n, k, x_scale_k, w_scale_n, w_scale_k, x_scale_transposed)
-    if not _ZC["on"] or m > _BT_MAX_M:
+    cnt = _BT_DIAG.setdefault("calls", {})
+    ck = str((b, m, n, k, bool(torch.cuda.is_current_stream_capturing())))
+    first = ck not in cnt
+    cnt[ck] = cnt.get(ck, 0) + 1
+    if first:
+        _bt_dump()
+    if m > _BT_MAX_M:
         return base
     sa = (x_scale_k, w_scale_n, w_scale_k, bool(x_scale_transposed))
     bucket = _bt_bucket(m)
