@@ -1331,3 +1331,34 @@ def _bt_pick(b, m, n, k, x_scale_k=32, w_scale_n=32, w_scale_k=32, x_scale_trans
 
 if _bg is not None:
     _bg.pick_bmm_kernel_name = _bt_pick
+
+
+# Decode BMMs are only ever called inside graph capture, so tune eagerly here, at
+# load, for the shapes known up front: wo_a, [8, 1024, 4096] with 32x32 blocks.
+_BT_PRETUNE = [((8, 1024, 4096), (32, 32, 32, False))]
+_BT_PRE_M = (16, 32, 48, 64, 80, 96, 128, 160, 192, 256, 320)
+
+
+def _bt_pretune():
+    if _bg is None or not torch.cuda.is_available():
+        return
+    for (b, n, k), sa in _BT_PRETUNE:
+        for m in _BT_PRE_M:
+            key = (b, n, k, sa, _bt_bucket(m))
+            if key in _BT_PICK:
+                continue
+            try:
+                base = _BG_ORIG_PICK(b, m, n, k, *sa)
+                _BT_PICK[key] = _bt_search(b, m, n, k, sa, base)
+            except Exception:
+                _BT_DIAG.setdefault("search_errors", []).append(_tb.format_exc()[-1500:])
+    torch.cuda.synchronize()
+    _bt_dump()
+
+
+try:
+    if not torch.cuda.is_current_stream_capturing():
+        _bt_pretune()
+except Exception:
+    _BT_DIAG.setdefault("search_errors", []).append(_tb.format_exc()[-1500:])
+    _bt_dump()
