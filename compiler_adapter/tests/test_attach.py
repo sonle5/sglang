@@ -260,6 +260,18 @@ def test_a_second_request_while_one_runs_is_409(tmp_path):
     assert first["answer"][1] == 200 and first["answer"][0]["success"]
 
 
+def _stub_json_response(monkeypatch):
+    """SGLang's ORJSONResponse, which the route answers with, as FastAPI's
+    JSONResponse."""
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setitem(
+        sys.modules,
+        "sglang.srt.utils.json_response",
+        types.SimpleNamespace(ORJSONResponse=JSONResponse),
+    )
+
+
 def test_the_route_is_admin_only_and_answers_the_attach(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
@@ -275,6 +287,7 @@ def test_the_route_is_admin_only_and_answers_the_attach(tmp_path, monkeypatch):
             AuthLevel=types.SimpleNamespace(ADMIN_FORCE="admin_force"),
         ),
     )
+    _stub_json_response(monkeypatch)
     app = FastAPI()
     attach.mount_attach_route(app, tmp_path / "control", 1)
     attach.mount_attach_route(app, tmp_path / "control", 1)
@@ -400,6 +413,7 @@ def test_the_route_answers_400_for_a_body_that_is_not_an_object(
             AUTH_LEVELS={}, AuthLevel=types.SimpleNamespace(ADMIN_FORCE="admin_force")
         ),
     )
+    _stub_json_response(monkeypatch)
     app = FastAPI()
     attach.mount_attach_route(app, tmp_path / "control", 1)
     answer = TestClient(app).post(constants.ATTACH_ROUTE, json=payload)

@@ -43,6 +43,9 @@ LLAMA = {
 RESOLVE = """
 import json, sys
 from unittest.mock import patch
+# Imported first: patch() reports a module that fails to import as missing,
+# not as the ModuleNotFoundError that makes the test skip.
+import sglang.srt.arg_groups.memory_hook, sglang.srt.arg_groups.serving_hook
 patch("sglang.srt.arg_groups.serving_hook.get_device", return_value="cuda").start()
 patch("sglang.srt.arg_groups.memory_hook.get_device_memory_capacity",
       return_value=192 * 1024).start()

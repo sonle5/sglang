@@ -23,6 +23,7 @@ import pytest
 from compiler_adapter import (
     constants,
     forward,
+    pause_vote,
     plugin,
     progress,
     request,
@@ -277,19 +278,34 @@ def _install(monkeypatch, env: dict) -> dict:
     return registered
 
 
+# Every boot installs the attention-DP pause vote (pause_vote.py).
+PAUSE_VOTE_HOOKS = {
+    pause_vote._TAKE_INPUTS_TARGET: "around",
+    pause_vote._MAY_LAUNCH_TARGET: "around",
+    pause_vote._INIT_DP_ATTN_TARGET: "after",
+    pause_vote._PREPARE_TARGET: "around",
+    pause_vote._LOCAL_ROW_TARGET: "around",
+    pause_vote._FALLBACK_ROW_TARGET: "around",
+    pause_vote._ALL_GATHER_TARGET: "after",
+}
+
+
 def test_a_banked_forward_alone_installs_the_boot_capture_hook_without_control(
     monkeypatch,
 ):
     assert _install(monkeypatch, {constants.BANKED_ENV: "{}"}) == {
         constants._SET_GPU_PROC_AFFINITY_TARGET: "around",
+        **PAUSE_VOTE_HOOKS,
         constants._INIT_ALL_CUDA_GRAPHS_TARGET: "around",
     }
 
 
-def test_install_without_either_variable_installs_only_the_affinity_hook(monkeypatch):
-    # A published launch is placed as a controlled boot is (affinity.py).
+def test_install_without_either_variable_installs_only_the_boot_hooks(monkeypatch):
+    # A published launch is placed, and pauses, as a controlled boot does
+    # (affinity.py, pause_vote.py).
     assert _install(monkeypatch, {}) == {
-        constants._SET_GPU_PROC_AFFINITY_TARGET: "around"
+        constants._SET_GPU_PROC_AFFINITY_TARGET: "around",
+        **PAUSE_VOTE_HOOKS,
     }
 
 
@@ -300,6 +316,7 @@ def test_engine_control_hooks_the_scheduler_rpc_handler(monkeypatch, tmp_path):
     monkeypatch.delitem(sys.modules, "sglang.srt.server_args", raising=False)
     assert _install(monkeypatch, {constants.OUTPUT_DIR_ENV: str(tmp_path)}) == {
         constants._SET_GPU_PROC_AFFINITY_TARGET: "around",
+        **PAUSE_VOTE_HOOKS,
         constants._SCHEDULER_INIT_TARGET: "after",
         constants._HANDLE_RPC_TARGET: "around",
         constants._HTTP_SETUP_TARGET: "before",
@@ -493,12 +510,16 @@ def engine(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
     from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
 
     levels = {}
     tokenizer_manager = _TokenizerManager(tmp_path, 1)
     modules = {
         "sglang.srt.utils.auth": types.SimpleNamespace(
             AUTH_LEVELS=levels, AuthLevel=types.SimpleNamespace(ADMIN_FORCE=ADMIN_FORCE)
+        ),
+        "sglang.srt.utils.json_response": types.SimpleNamespace(
+            ORJSONResponse=JSONResponse
         ),
         "sglang.srt.managers.io_struct": types.SimpleNamespace(
             RpcReqInput=dict,

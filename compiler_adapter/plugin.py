@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import compat
+from . import compat, pause_vote
 from .affinity import around_set_gpu_proc_affinity
 from .attach import mount_attach_route, start_attach_poller
 from .constants import (
@@ -58,11 +58,12 @@ def _allowed_prefixes() -> tuple[str, ...]:
 def install() -> None:
     """``sglang.srt.plugins`` entry point.
 
-    Every boot binds each rank to its GPU's CPU socket (``affinity``), with
-    or without either variable below: a published launch runs placed as the
-    controlled ones do. Engine control is opted into with an output
-    directory; a banked forward (``BANKED_ENV``) alone installs only the
-    boot-capture hook that serves it, without the control route.
+    Every boot binds each rank to its GPU's CPU socket (``affinity``) and
+    has attention-DP groups pause at the same step (``pause_vote``), with
+    or without either variable below: a published launch runs placed, and
+    pauses, as the controlled ones do. Engine control is opted into with an
+    output directory; a banked forward (``BANKED_ENV``) alone installs only
+    the boot-capture hook that serves it, without the control route.
     """
     global _installed
     if _installed:
@@ -71,6 +72,7 @@ def install() -> None:
     HookRegistry.register(
         _SET_GPU_PROC_AFFINITY_TARGET, around_set_gpu_proc_affinity, HookType.AROUND
     )
+    pause_vote.install(HookRegistry, HookType)
     destination = os.environ.get(OUTPUT_DIR_ENV)
     if not (destination or os.environ.get(BANKED_ENV)):
         _installed = True

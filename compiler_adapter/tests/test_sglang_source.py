@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import compiler_adapter
-from compiler_adapter import constants, step_plugin
+from compiler_adapter import constants, pause_vote, step_plugin
 
 PACKAGE = Path(compiler_adapter.__file__).parent
 PYTHON = PACKAGE.parent / "python"
@@ -150,6 +150,15 @@ USED = [
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.world_group"),
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.num_dp_ranks"),
     ("sglang.srt.arg_groups.fields.parallel", "Parallel.dp_rank"),
+    # The pause vote reads what a rank holds and the gathered rows.
+    (
+        "sglang.srt.managers.scheduler_components.pause_state",
+        "PauseState.holds_inputs",
+    ),
+    (
+        "sglang.srt.managers.scheduler_components.dp_attn",
+        "MLPSyncBatchInfo.tp0_info_cpu",
+    ),
 ]
 
 
@@ -167,6 +176,13 @@ HOOK_TARGETS = [
     constants._SET_GPU_PROC_AFFINITY_TARGET,
     step_plugin._STEP_TARGET,
     step_plugin._RESULT_TARGET,
+    pause_vote._TAKE_INPUTS_TARGET,
+    pause_vote._MAY_LAUNCH_TARGET,
+    pause_vote._INIT_DP_ATTN_TARGET,
+    pause_vote._PREPARE_TARGET,
+    pause_vote._LOCAL_ROW_TARGET,
+    pause_vote._FALLBACK_ROW_TARGET,
+    pause_vote._ALL_GATHER_TARGET,
 ]
 
 
@@ -183,6 +199,31 @@ def test_every_hook_target_resolves_in_the_fork(target):
         assert _defined(module, ".".join(parts[split:])), target
         return
     raise AssertionError(f"no module of {target} is in {PYTHON}")
+
+
+def test_sglang_reads_no_mlp_sync_column_the_pause_vote_takes():
+    # pause_vote inserts its column before a row's last, which SGLang reads
+    # as the last ([:, -1]); a column it read by a positive index at or past
+    # that place would read the vote, or the column the vote moved.
+    source = _module_file("sglang.srt.managers.scheduler_components.dp_attn")
+    tree = ast.parse(source.read_text())
+    builders = _names(_names(tree.body)["MLPSyncBatchInfo"].body)
+    widths = {
+        len(row.elts)
+        for name in ("_get_local_tensor", "_get_fallback_tensor")
+        for row in ast.walk(builders[name])
+        if isinstance(row, ast.List)
+    }
+    (width,) = widths
+    read = [
+        node.slice.elts[-1].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Tuple)
+        and isinstance(node.slice.elts[-1], ast.Constant)
+        and type(node.slice.elts[-1].value) is int
+    ]
+    assert read and max(read) < width + pause_vote.VOTE_COLUMN + 1, (width, read)
 
 
 def _first_calls(function: ast.FunctionDef) -> dict[str, int]:
