@@ -43,6 +43,22 @@ def continue_request():
     return ContinueGenerationReqInput
 
 
+def control_broadcast_local():
+    """Whether each attention-DP group leader takes control requests on its own."""
+    from sglang.srt.runtime_context import is_control_broadcast_local
+
+    return is_control_broadcast_local
+
+
+def skip_scheduler_all_gather():
+    """Whether the scheduler's MLP-sync gather is skipped for a DP rank count."""
+    from sglang.srt.managers.scheduler_components.dp_attn import (
+        should_skip_scheduler_all_gather,
+    )
+
+    return should_skip_scheduler_all_gather
+
+
 def cuda_graph_setup():
     from sglang.srt.model_executor.model_runner_components import (
         cuda_graph_setup,
