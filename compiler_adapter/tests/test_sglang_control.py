@@ -17,7 +17,8 @@ recapture records the forward a decode CUDA graph would capture.
 Run alone, a rank needs this fork's ``python/`` and ``compiler_adapter`` on
 its path. Four modules SGLang's scheduler imports but its control path never
 calls (``setproctitle``, ``blake3``, ``jsonschema``, ``referencing``) are
-stubbed where the Python running it lacks them.
+stubbed where the Python running it lacks them; without SGLang's other
+import dependencies the tests skip.
 """
 
 import datetime
@@ -289,6 +290,12 @@ def _two_ranks(tmp_path: Path, scenario: str) -> list[dict]:
             if rank.poll() is None:
                 os.killpg(rank.pid, signal.SIGKILL)
     for rank, (out, err) in zip(ranks, outputs):
+        if rank.returncode and "ModuleNotFoundError" in err:
+            missing = err.strip().splitlines()[-1]
+            if "No module named 'sglang" not in missing:
+                pytest.skip(
+                    f"SGLang's import dependencies are not installed: {missing}"
+                )
         assert rank.returncode == 0, err[-4000:]
     return [json.loads(out.strip().splitlines()[-1]) for out, _ in outputs]
 

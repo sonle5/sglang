@@ -493,12 +493,16 @@ def engine(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
     from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
 
     levels = {}
     tokenizer_manager = _TokenizerManager(tmp_path, 1)
     modules = {
         "sglang.srt.utils.auth": types.SimpleNamespace(
             AUTH_LEVELS=levels, AuthLevel=types.SimpleNamespace(ADMIN_FORCE=ADMIN_FORCE)
+        ),
+        "sglang.srt.utils.json_response": types.SimpleNamespace(
+            ORJSONResponse=JSONResponse
         ),
         "sglang.srt.managers.io_struct": types.SimpleNamespace(
             RpcReqInput=dict,

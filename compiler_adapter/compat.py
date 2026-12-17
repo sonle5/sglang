@@ -130,8 +130,11 @@ def kv_cache_dtype():
 
 
 def fastapi():
+    """FastAPI's ``Body``, and SGLang's ``ORJSONResponse``, which renders with
+    meteorjson where FastAPI's needs orjson, which SGLang no longer installs."""
     from fastapi import Body
-    from fastapi.responses import ORJSONResponse
+
+    from sglang.srt.utils.json_response import ORJSONResponse
 
     return Body, ORJSONResponse
 
