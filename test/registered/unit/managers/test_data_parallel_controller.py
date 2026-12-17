@@ -557,6 +557,50 @@ class TestTotalRequestsScheduler(CustomTestCase):
         )
 
 
+class TestPrefixAffinityScheduler(CustomTestCase):
+    def _ctl(self, num_dp_ranks=2):
+        from sglang.srt.managers.data_parallel_controller import PrefixAffinityIndex
+
+        ctl = _make_controller(num_dp_ranks=num_dp_ranks)
+        ctl.load_balance_method = LoadBalanceMethod.PREFIX_AFFINITY
+        ctl.prefix_index = PrefixAffinityIndex(block_size=4, capacity=1000)
+        ctl.prefix_affinity_min_blocks = 2
+        ctl.prefix_affinity_slack = 4
+        return ctl
+
+    def _sent_to(self, ctl):
+        ranks = [i for i, w in enumerate(ctl.workers) if w.send_pyobj.called]
+        for w in ctl.workers:
+            w.send_pyobj.reset_mock()
+        return ranks
+
+    def test_follow_up_turn_goes_to_the_rank_holding_its_history(self):
+        ctl = self._ctl()
+        ctl.dp_budget.total_requests = [3, 0]
+        history = list(range(100, 140))
+        ctl.prefix_affinity_scheduler(_req(input_ids=history))
+        self.assertEqual(self._sent_to(ctl), [1])
+        ctl.dp_budget.total_requests = [0, 3]
+        ctl.prefix_affinity_scheduler(_req(input_ids=history + [7, 8, 9, 10, 11]))
+        self.assertEqual(self._sent_to(ctl), [1])
+
+    def test_new_prefix_falls_back_to_least_loaded(self):
+        ctl = self._ctl()
+        ctl.dp_budget.total_requests = [2, 0]
+        ctl.prefix_affinity_scheduler(_req(input_ids=list(range(40))))
+        self.assertEqual(self._sent_to(ctl), [1])
+
+    def test_overloaded_owner_is_skipped(self):
+        ctl = self._ctl()
+        ctl.dp_budget.total_requests = [0, 5]
+        history = list(range(40))
+        ctl.prefix_affinity_scheduler(_req(input_ids=history))
+        self.assertEqual(self._sent_to(ctl), [0])
+        ctl.dp_budget.total_requests = [10, 0]
+        ctl.prefix_affinity_scheduler(_req(input_ids=history + [1, 2, 3, 4]))
+        self.assertEqual(self._sent_to(ctl), [1])
+
+
 class TestUpdateActiveRanks(CustomTestCase):
     def test_refreshes_active_workers_and_masks_unprovisioned_slots(self):
         """Verify that status updates refresh the worker cache and preserve masking of
