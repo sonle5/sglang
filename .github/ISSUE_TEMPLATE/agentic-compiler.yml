@@ -38,8 +38,8 @@ body:
   id: concurrency
   attributes:
     label: Concurrency
-    description: Optional. A whole number above 0, how many requests the Traffic is replayed at at once (InferenceX's CONC). Empty, the session takes the published InferenceX variant's when the Launch command is one; a launch that is none of them needs this, else the session start fails, naming this field.
-    placeholder: "64"
+    description: "Optional. One or more whole numbers above 0, comma-separated, such as 32, 64: each how many requests the Traffic is replayed at at once (InferenceX's CONC), and each a main point, where the final must gain. The first is the primary, the one turn 0 starts at. Turn 0 and the final also measure every point InferenceX publishes that shares the launch's parallelism. A number named twice fails the session start, naming this field. Empty, the session takes the published InferenceX variant's when the Launch command is one; a launch that is none of them needs this, else the session start fails, naming this field."
+    placeholder: "32, 64"
   validations:
     required: false
 
