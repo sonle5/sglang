@@ -7,114 +7,97 @@ body:
   attributes:
     value: |
       An allow-listed person opens this issue and assigns it to the agent account; the assignment starts the session.
-      The session's inputs come from this issue alone. The fixed parts read the **Launch command**, **Traffic**, **Hardware**,
-      **GPUs**, **GPU-hour budget**, optional **Concurrency**, optional **Token budget**, optional **Cluster**, optional **Engine commit** and optional **Lock** fields when the session starts;
-      the agent never writes them. The session runs on the named Cluster,
-      else on the first connected cluster that serves the Hardware chip. A missing or invalid value fails the session start with a
-      message naming the field; edit the issue and retry. Turn 0 takes the session's lock (the supplied one, else it builds one)
-      and the platform books the issue's GPUs. The agent never merges: a person merges every pull request.
+      This issue is the session's initial context (nexus-compiler#758). Write each part in your own words: the agent reads
+      the whole issue, distills the session's inputs from it, and passes them to compiler-bench, which records what it was given.
+      No part is read by rule, except the Token budget, which the deployment's meter reads before the agent starts.
+      Comment on the issue to steer the session or add context; the agent reads the comments too.
+      The agent never merges: a person merges every pull request.
 
 - type: textarea
   id: launch
   attributes:
     label: Launch command
-    description: The baseline's SGLang server launch command, one command line.
+    description: The baseline's server launch, for example a command line or a published InferenceX point to start from.
     placeholder: "python3 -m sglang.launch_server --model-path deepseek-ai/DeepSeek-V4-Flash --tp 4"
-  validations:
-    required: true
 
 - type: textarea
   id: traffic
   attributes:
     label: Traffic
-    description: "The scored traffic, an AgentX traces.jsonl, as two lines: its https URL and its sha256. Turn 0 fetches it and refuses on a sha256 mismatch."
+    description: The scored traffic, an AgentX traces.jsonl, with where to fetch it and its sha256. Turn 0 refuses traffic whose sha256 differs from the one the agent passes.
     placeholder: |
       url: https://example.com/traces.jsonl
       sha256: <64 hex>
-  validations:
-    required: true
 
-- type: input
+- type: textarea
   id: concurrency
   attributes:
-    label: Concurrency
-    description: Optional. A whole number above 0, how many requests the Traffic is replayed at at once (InferenceX's CONC). Empty, the session takes the published InferenceX variant's when the Launch command is one; a launch that is none of them needs this, else the session start fails, naming this field.
-    placeholder: "64"
-  validations:
-    required: false
+    label: Concurrency points
+    description: The concurrencies to measure at, one or several, and which of them are main. Empty leaves them to the agent, which can read the points InferenceX publishes.
+    placeholder: "64, main"
 
-- type: input
+- type: textarea
   id: hardware
   attributes:
     label: Hardware
-    description: The chip the session runs on, in lowercase, such as mi350x or mi355x; the paper's "hardware configuration". The session starts on the first connected cluster that serves this chip.
+    description: The chip the session runs on, such as mi350x or mi355x; the paper's "hardware configuration".
     placeholder: "mi355x"
-  validations:
-    required: true
 
-- type: input
+- type: textarea
   id: cluster
   attributes:
     label: Cluster
-    description: Optional. A cluster name, such as mem1. Used only when that cluster is connected and serves the Hardware chip; otherwise the session start fails, naming this field. Leave empty to take the first connected cluster with the chip.
-    placeholder: "mem1"
-  validations:
-    required: false
+    description: A cluster to start the session on. Empty leaves the cluster of turn 0, and of every later turn, to the agent, which reads each connected cluster's live state.
+    placeholder: "ric1-rd"
 
-- type: input
+- type: textarea
   id: gpus
   attributes:
     label: GPUs
-    description: A whole number above 0. The GPUs the session's budget holds; turn 0 books exactly this many (on one or more hosts) and refuses any launch whose world size is larger, naming this number.
+    description: How many GPUs the session holds, its N. Turn 0 books that many and refuses a launch SGLang serves on more.
     placeholder: "8"
-  validations:
-    required: true
 
-- type: input
+- type: textarea
   id: gpu-hours
   attributes:
     label: GPU-hour budget
-    description: A number above 0. The session's GPU-hours, recorded once at turn 0; compiler-bench refuses further turns once it is spent.
+    description: The session's GPU-hours. Turn 0 records the budget the agent passes, and compiler-bench refuses further turns once it is spent.
     placeholder: "2"
-  validations:
-    required: true
 
 - type: input
   id: tokens
   attributes:
     label: Token budget
-    description: "Optional. The session's model tokens, as `input N / output M`: two whole numbers above 0, one for input and one for output, as the model proxy meters them. Input counts cache reads. The fixed parts record both as the session's token budget (nexus-compiler#482). Leave empty for no limit: the model proxy still meters and records the session's tokens."
+    description: "Optional, and the one part read by rule: the deployment keys the session's model meter from it before the agent starts (nexus-compiler#482). Write `input N / output M`, two whole numbers above 0, one for input and one for output tokens as the model proxy meters them (input counts cache reads), or leave it empty for no limit; the session's tokens are metered either way."
     placeholder: "input 40000000 / output 2000000"
-  validations:
-    required: false
 
-- type: input
+- type: textarea
   id: engine-commit
   attributes:
     label: Engine commit
-    description: Optional. A full 40-hex commit on this fork that turn 0 builds as the engine. Leave empty to use main's HEAD.
+    description: The commit on this fork that turn 0 builds as the engine. Empty leaves it to the agent.
     placeholder: "<40 hex>"
-  validations:
-    required: false
 
-- type: input
+- type: textarea
   id: lock
   attributes:
     label: Lock
-    description: Optional. A built lock.json in the nexus-compiler pod to reuse (nexus-compiler#525). Turn 0 refuses it, naming the field, unless every input it records is this session's. Leave empty and turn 0 builds the lock itself.
-    placeholder: "/data/sc-run/locks/dsv41flash-mi355x-vs-b300/lock.json"
-  validations:
-    required: false
+    description: A built lock.json to reuse (nexus-compiler#525). Turn 0 reuses it only when every input it records is this session's.
+    placeholder: "/data/sc-run/locks/<name>/lock.json"
 
 - type: textarea
   id: previous
   attributes:
     label: Previous best triple
-    description: Optional. The previous session's best triple (setup image digest, launch command, candidate) and its final.json path.
+    description: The previous session's best triple (setup image digest, launch command, candidate) and its final.json.
     placeholder: |
       digest: ghcr.io/sonle5/<name>@sha256:…
       launch: [...]
       candidate: sha256 …
       final: /data/sc-run/supercompiler/<name>/session/final.json
-  validations:
-    required: false
+
+- type: textarea
+  id: anything-else
+  attributes:
+    label: Anything else
+    description: Goals, constraints or any other context the agent should have.
