@@ -1,3 +1,4 @@
+import functools
 import logging
 from typing import TYPE_CHECKING, NamedTuple, Optional, Tuple
 
@@ -530,6 +531,15 @@ class HcMixes:
         return self.pre, self.post, self.comb
 
 
+@functools.lru_cache(maxsize=1)
+def _mega_mhc_available() -> bool:
+    try:
+        from aiter.ops.flydsl import flydsl_mega_mhc  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def can_use_mega_mhc(
     layer, residual: torch.Tensor, x: Optional[torch.Tensor], hc_fn: torch.Tensor
 ) -> bool:
@@ -538,6 +548,7 @@ def can_use_mega_mhc(
     if not (
         _is_gfx95_supported
         and envs.SGLANG_HIP_DSV41_MEGA_MHC.get()
+        and _mega_mhc_available()
         and layer.fused_rmsnorm_fake_quant
         and residual.dim() == 3
         and residual.shape[1] == 4

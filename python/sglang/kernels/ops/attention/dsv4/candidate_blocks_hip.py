@@ -3,6 +3,7 @@ top blocks, the top-k within them, and the sorted paged top-k (the HIP side of c
 
 from __future__ import annotations
 
+import functools
 import logging
 from typing import List, NamedTuple, Optional
 
@@ -23,9 +24,21 @@ _BLOCK_TOPK_K = 2048
 _RADIX_TOPK_K = 512
 
 
+@functools.lru_cache(maxsize=1)
+def _radix_topk_available() -> bool:
+    try:
+        from aiter.ops.flydsl.topk.topk_per_row import (  # noqa: F401
+            flydsl_radix_topk_one_block,
+        )
+    except Exception:
+        return False
+    return True
+
+
 def _radix_topk_applies(scores, seq_lens, page_indices) -> bool:
     return (
         envs.SGLANG_HIP_DSV41_RADIX_TOPK.get()
+        and _radix_topk_available()
         and scores.shape[0] >= envs.SGLANG_HIP_DSV41_RADIX_TOPK_MIN_ROWS.get()
         and scores.shape[1] >= envs.SGLANG_HIP_DSV41_RADIX_TOPK_MIN_WIDTH.get()
         and page_indices.shape[1] == _RADIX_TOPK_K
