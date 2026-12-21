@@ -893,6 +893,17 @@ def control_gather(value):
     return [value]
 
 
+#: SGLang's TP group, as get_tp_group returns it: two ranks.
+TP_GROUP = SimpleNamespace(world_size=2, cpu_group=object())
+
+
+def tp_all_gather_object(gathered, value, *, group):
+    """Stands in for torch's all_gather_object over the TP group, whose
+    other rank reported what this one did."""
+    assert group is TP_GROUP.cpu_group
+    gathered[:] = [value, value]
+
+
 def _scheduler_hook(tmp_path, published=None, wait=None):
     """Run install()'s scheduler hook on a one-rank WORLD whose parallel
     context publishes ``published`` (by default that same WORLD); returns
@@ -905,6 +916,7 @@ def _scheduler_hook(tmp_path, published=None, wait=None):
     distributed = ModuleType("torch.distributed")
     distributed.get_world_size = lambda *, group: 1
     distributed.get_rank = lambda *, group: 0
+    distributed.all_gather_object = tp_all_gather_object
     torch = ModuleType("torch")
     torch.distributed = distributed
     modules = {
@@ -931,6 +943,9 @@ def _scheduler_hook(tmp_path, published=None, wait=None):
         ),
         "sglang.srt.distributed.communication_op": SimpleNamespace(
             control_request_all_gather_object=control_gather
+        ),
+        "sglang.srt.distributed.parallel_state": SimpleNamespace(
+            get_tp_group=lambda: TP_GROUP
         ),
     }
     scheduler = _scheduler([])
@@ -964,13 +979,15 @@ def test_the_scheduler_hook_binds_the_forward_rpc(tmp_path):
     assert constants.HTTP_APP_PATH == "compiler_adapter.http_app:app"
 
 
-def test_the_swap_agrees_over_sglang_s_control_gather_not_world(tmp_path):
-    # Under pp>1 SGLang runs a control request one stage at a time and
-    # folds the stages' verdicts; a WORLD gather would wait on stages that
-    # have not received it. The swap's agreements use the gather SGLang
-    # merges this RPC's reply over.
+def test_the_swap_agrees_over_sglang_s_tp_group(tmp_path):
+    # Every rank the recapture's collectives span is in the TP group; under
+    # local control broadcast SGLang's control gather spans one DP shard
+    # (sonle5/nexus-compiler#823). Under pp>1 the TP group is one stage's:
+    # SGLang runs a control request one stage at a time and folds the
+    # stages' verdicts, and a WORLD gather would wait on stages that have
+    # not received it.
     [call] = _scheduler_hook(tmp_path)
-    assert call["gather"] is control_gather
+    assert call["gather"]("ready") == ["ready", "ready"]
 
 
 def test_a_failed_wait_still_enters_the_swap_s_gathers(tmp_path):
@@ -1089,6 +1106,9 @@ def _rpc_hook(tmp_path, *, gathered, reload=None, parallel=None):
         ),
         "sglang.srt.distributed.communication_op": SimpleNamespace(
             control_request_all_gather_object=gather
+        ),
+        "sglang.srt.distributed.parallel_state": SimpleNamespace(
+            get_tp_group=lambda: TP_GROUP
         ),
         "sglang.srt.managers.io_struct": SimpleNamespace(RpcReqOutput=SimpleNamespace),
     }

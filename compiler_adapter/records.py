@@ -80,9 +80,8 @@ def _request_gauges(scheduler) -> dict:
 def _rank_reasons(status: dict, statuses) -> list[str]:
     """Why ``status``'s rank cannot be told apart from its peers'.
 
-    The gather is SGLang's control gather, which spans the ranks that run
-    the request together (the TP group, or the DP shard under local control
-    broadcast), so a position in it is not the run-wide rank the files are
+    The gather spans SGLang's TP group (one pipeline stage of one DP
+    replica), so a position in it is not the run-wide rank the files are
     keyed by. What the group can check is that each rank reported one rank,
     and no two the same.
     """
