@@ -753,6 +753,8 @@ def _reduce_scatterv(self, input_, output=None, sizes=None):
     groups = hidden // _RS_GROUP
     if output is None:
         output = input_.new_empty((sizes[r], hidden))
+    else:
+        assert output.shape == (sizes[r], hidden)
     starts = [0, sizes[0]]
     mine = input_[starts[r] : starts[r] + sizes[r]]
     owed = input_[starts[peer] : starts[peer] + sizes[peer]]
