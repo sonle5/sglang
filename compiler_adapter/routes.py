@@ -17,6 +17,7 @@ from .constants import (
     REPLY_TIMEOUT_S,
     ROUTE,
     RPC_METHOD,
+    SWAP_AGREEMENT,
     SWAP_PAUSE_MODE,
     UNTRUSTED_STATUS,
 )
@@ -137,7 +138,11 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
         held_before = []
         safe_to_resume = True
         file_lock = None
-        response = {"success": False, "served_by": os.getpid()}
+        response = {
+            "success": False,
+            "served_by": os.getpid(),
+            "swap_agreement": SWAP_AGREEMENT,
+        }
         status_code = 500
         tokenizer_manager = compat.global_state()().tokenizer_manager
         try:
