@@ -12,7 +12,10 @@ a GPU boot. Here each rank is a process of its own that loads
 ``RpcReqOutput``, and ``control_request_all_gather_object`` over a two-rank
 Gloo group. The scheduler and model runner are autospecs of SGLang's
 classes, so a method the adapter calls that they no longer have fails; a
-recapture records the forward a decode CUDA graph would capture.
+recapture records the forward a decode CUDA graph would capture. The two
+ranks are one TP group, as TP 2 or as attention DP 2 under local control
+broadcast, where each rank is a DP shard of its own and the control gather
+spans it alone (sonle5/nexus-compiler#823).
 
 Run alone, a rank needs this fork's ``python/`` and ``compiler_adapter`` on
 its path. Four modules SGLang's scheduler imports but its control path never
@@ -37,6 +40,15 @@ PYTHON = ROOT / "python"
 CANDIDATE = (
     "def forward(self, *args, **kwargs):\n"
     "    return self._compiler_baseline_forward(*args, **kwargs) + 1\n"
+)
+#: Module code that raises on rank 1 alone (sonle5/nexus-compiler#823).
+RAISES_ON_RANK_1 = (
+    "import torch.distributed\n"
+    "\n"
+    "if torch.distributed.get_rank() == 1:\n"
+    "    raise RuntimeError('rank 1 cannot load this file')\n"
+    "\n"
+    "\n" + CANDIDATE
 )
 #: Modules SGLang's scheduler imports that its control path never calls.
 UNCALLED = ("setproctitle", "blake3", "jsonschema", "referencing")
@@ -117,9 +129,10 @@ def _entry_points(group: str) -> list:
     return found
 
 
-def _rank(rank: int, directory: Path, scenario: str) -> dict:
+def _rank(rank: int, directory: Path, scenario: str, layout: str) -> dict:
     """One rank: load the adapter as SGLang loads plugins, join the Gloo
-    group, then run ``scenario``'s requests; returns what it saw."""
+    group, then run ``scenario``'s requests on ``layout``'s groups; returns
+    what it saw."""
     from types import SimpleNamespace
     from unittest.mock import create_autospec, patch
 
@@ -150,6 +163,28 @@ def _rank(rank: int, directory: Path, scenario: str) -> dict:
     group = SimpleNamespace(
         world_size=2, cpu_group=dist.group.WORLD, first_rank=0, rank_in_group=rank
     )
+    # Attention DP 2 under local control broadcast: each rank is a DP shard
+    # of its own, whose attention-TP and attention-CP groups hold it alone,
+    # while the TP group holds both (sonle5/nexus-compiler#823). A one-rank
+    # group runs no collective; a placeholder stands for its Gloo group.
+    alone = SimpleNamespace(
+        world_size=1, cpu_group=object(), first_rank=rank, rank_in_group=0
+    )
+    layouts = {
+        "tp": {},
+        "attention_dp": dict(
+            attn_tp_rank=0,
+            attn_dp_rank=rank,
+            attn_cp_rank=0,
+            num_dp_ranks=2,
+            attn_tp_group=alone,
+            attn_cp_group=alone,
+            attn_tp_size=1,
+            attn_dp_size=2,
+            attn_dp_enabled=True,
+            enable_dp_attention_local_control_broadcast=True,
+        ),
+    }
     model = torch.nn.Linear(1, 1, bias=False)
     model.weight.data.fill_(3.0)
     runner = create_autospec(ModelRunner, instance=True)
@@ -195,6 +230,7 @@ def _rank(rank: int, directory: Path, scenario: str) -> dict:
             nnodes=1,
             enable_dp_attention_local_control_broadcast=False,
         ),
+        get_parallel().override(**layouts[layout]),
     ):
         try:
             load_plugins()
@@ -229,6 +265,10 @@ def _rank(rank: int, directory: Path, scenario: str) -> dict:
             def graph():
                 return runner.decode_cuda_graph_runner
 
+            def served() -> float:
+                """What the forward installed now returns for 2.0, eagerly."""
+                return float(model.forward(torch.tensor([[2.0]])).item())
+
             if scenario == "swap_and_restore":
                 out = rpc(
                     job="b1",
@@ -262,19 +302,44 @@ def _rank(rank: int, directory: Path, scenario: str) -> dict:
                     forward_sha256=digest,
                 )
                 seen["again"] = (out.success, out.message, graph().replay())
+            elif scenario == "load_fails_on_rank_1":
+                failing = directory / "control" / "raises_on_rank_1.py"
+                out = rpc(
+                    job="b1",
+                    attempt="a1",
+                    forward=failing.name,
+                    forward_sha256=hashlib.sha256(failing.read_bytes()).hexdigest(),
+                )
+                seen["refused"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(
+                    job="b2",
+                    attempt="a2",
+                    forward="candidate.py",
+                    forward_sha256=digest,
+                )
+                seen["again"] = (out.success, out.message, graph().replay(), served())
         finally:
             HookRegistry.reset()
             dist.destroy_process_group()
     return seen
 
 
-def _two_ranks(tmp_path: Path, scenario: str) -> list[dict]:
+def _two_ranks(tmp_path: Path, scenario: str, layout: str = "tp") -> list[dict]:
     (tmp_path / "control").mkdir()
     (tmp_path / "control" / "candidate.py").write_text(CANDIDATE)
+    (tmp_path / "control" / "raises_on_rank_1.py").write_text(RAISES_ON_RANK_1)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(PYTHON)]))
     ranks = [
         subprocess.Popen(
-            [sys.executable, __file__, "engine", str(rank), str(tmp_path), scenario],
+            [
+                sys.executable,
+                __file__,
+                "engine",
+                str(rank),
+                str(tmp_path),
+                scenario,
+                layout,
+            ],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -322,6 +387,23 @@ def test_a_refused_swap_leaves_every_rank_on_its_forward(tmp_path):
         assert seen["again"] == [True, "", 7.0]
 
 
+@pytest.mark.parametrize("layout", ["tp", "attention_dp"])
+def test_a_file_that_fails_to_load_on_one_rank_is_refused_on_every_rank(
+    tmp_path, layout
+):
+    """Module code that raises on rank 1 alone is refused on both ranks,
+    which keep the boot forward (6); the next swap serves the candidate on
+    both (7). Under attention DP 2 with local control broadcast each rank
+    is a DP shard of its own, and SGLang's control gather spans one shard:
+    agreeing over it, rank 0 recaptured the swap rank 1 refused
+    (sonle5/nexus-compiler#823)."""
+    for seen in _two_ranks(tmp_path, "load_fails_on_rank_1", layout):
+        success, message, replayed, served = seen["refused"]
+        assert success is False and "forward exec failed" in message, message
+        assert (replayed, served) == (6.0, 6.0)
+        assert seen["again"] == [True, "", 7.0, 7.0]
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "engine":
         # Each rank runs under a parent of its own, as a scheduler does under
@@ -329,4 +411,10 @@ if __name__ == "__main__":
         # parent, which must never be the test runner.
         rank = subprocess.run([sys.executable, __file__, "rank", *sys.argv[2:]])
         sys.exit(rank.returncode)
-    print(json.dumps(_rank(int(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])))
+    print(
+        json.dumps(_rank(int(sys.argv[2]), Path(sys.argv[3]), *sys.argv[4:])),
+        flush=True,
+    )
+    # Past its answer a rank can hang in the Gloo process group's teardown
+    # at interpreter exit, with no Python frame left; leave at once.
+    os._exit(0)
