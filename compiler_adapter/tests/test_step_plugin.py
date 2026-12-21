@@ -42,6 +42,26 @@ def test_the_collector_keeps_the_batch_error(tmp_path):
     assert step["status"] == "exception"
 
 
+def test_a_step_records_the_requests_waiting_in_its_scheduler_s_queue(tmp_path):
+    """sonle5/nexus-compiler#815: a step's rows record how many requests
+    waited in its scheduler's queue as it started, before the batch runs;
+    a scheduler with no queue to read records none, and no token error."""
+    collector = step_plugin._Collector(tmp_path, rank_provider=lambda: {})
+    scheduler = SimpleNamespace(waiting_queue=["a", "b", "c"])
+    collector.around_run_batch(
+        lambda *_: scheduler.waiting_queue.clear(),
+        scheduler,
+        _batch("EXTEND", reqs=1, extend=[5], prefix=[2]),
+    )
+    collector.around_run_batch(
+        lambda *_: None, SimpleNamespace(), _batch("DECODE", reqs=1)
+    )
+    first, second = step_plugin.read_membership(tmp_path)["steps"]
+    assert (first["queued_requests"], second["queued_requests"]) == (3, None)
+    assert first["valid"] and second["valid"]
+    assert first["token_evidence_error"] == second["token_evidence_error"]
+
+
 def test_install_without_a_directory_does_nothing(monkeypatch):
     monkeypatch.delenv(step_plugin.OUTPUT_DIR_ENV, raising=False)
     step_plugin.install()  # sglang is not importable here

@@ -7,8 +7,9 @@ loads :func:`install` as a ``sglang.srt.plugins`` entry point (named in
 appends one JSONL file of ``step_start``/``step_end`` rows bracketing
 ``Scheduler.run_batch`` (host wall time, not device time; App. C.3
 l.2731-2736: time at pass boundaries), with the batch's fresh prefill
-tokens and decode rows, plus a ``step_result`` row carrying a speculative
-step's accepted tokens. Ported from nexusprof sglang_step_plugin.py
+tokens and decode rows and the requests waiting in its scheduler's queue as
+it starts, plus a ``step_result`` row carrying a speculative step's accepted
+tokens. Ported from nexusprof sglang_step_plugin.py
 (``_Collector``, ``install``, ``read_membership``), without ROCTx scope
 markers, request bridges and device-memory rows. The row schema is
 ``compiler.sglang_membership.v4``: v3's rows under the compiler's name.
@@ -58,6 +59,7 @@ _TOKEN_FIELDS = (
     "cached_prefill_tokens",
     "decode_rows",
     "speculative_decoding",
+    "queued_requests",
 )
 _RESULT_FIELDS = (
     "accepted_tokens",
@@ -150,6 +152,16 @@ def _token_fields(batch, scheduler) -> tuple[dict, str | None]:
         "decode_rows": decode,
         "speculative_decoding": speculative,
     }, "; ".join(errors) or None
+
+
+def _queued(scheduler) -> int | None:
+    """The requests waiting in the scheduler's queue as a step starts, the
+    count SGLang's log names ``#queue-req`` (sonle5/nexus-compiler#815); None
+    when it has none to read."""
+    try:
+        return len(scheduler.waiting_queue)
+    except Exception:  # evidence, never a scheduler failure
+        return None
 
 
 def _result_fields(result, decode_rows, speculative) -> tuple[dict, str | None]:
@@ -288,6 +300,7 @@ class _Collector:
         common = {
             **ranks,
             **tokens,
+            "queued_requests": _queued(scheduler),
             "marker": marker,
             "rids": rids,
             "mode": mode,
