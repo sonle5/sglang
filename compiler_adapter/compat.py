@@ -31,6 +31,24 @@ def control_all_gather():
     return control_request_all_gather_object
 
 
+def tp_all_gather():
+    """A gather over SGLang's TP group, in rank order: one pipeline stage's
+    ranks, every attention-DP shard included (sonle5/nexus-compiler#823)."""
+    import torch.distributed as dist
+
+    from sglang.srt.distributed.parallel_state import get_tp_group
+
+    def gather(obj):
+        group = get_tp_group()
+        if group.world_size == 1:
+            return [obj]
+        gathered = [None] * group.world_size
+        dist.all_gather_object(gathered, obj, group=group.cpu_group)
+        return gathered
+
+    return gather
+
+
 def pause_request():
     from sglang.srt.managers.io_struct import PauseGenerationReqInput
 

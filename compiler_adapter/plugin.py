@@ -119,13 +119,21 @@ def install() -> None:
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
 
-        # The swap's own agreements gather over the ranks SGLang runs a
-        # control request on together -- the TP group, or the DP shard
-        # under local control broadcast -- which is the group SGLang
-        # gathers this RPC's reply over. Under pp>1 each stage runs the
-        # request in turn and SGLang folds the stages' verdicts, so a
-        # WORLD gather would wait on stages that have not received it.
-        gather = compat.control_all_gather()
+        # The swap's own agreements gather over SGLang's TP group, every
+        # rank the recapture's collectives span, so a refusal on one rank
+        # is a refusal on all. Under local control broadcast SGLang's
+        # control gather spans one DP shard, and a shard that agreed alone
+        # recaptured while another refused (sonle5/nexus-compiler#823).
+        # Each shard still takes the swap in its own step, but the route
+        # sends it only once every rank has paused in place, and
+        # pause_vote has every shard pause after the same step; a paused
+        # loop runs no MLP-sync gather (the per-step DP collective, on this
+        # group) and broadcasts only within its shard, so these gathers
+        # meet only each other. Under pp>1 the TP group is one stage's:
+        # each stage runs the request in turn and SGLang folds the stages'
+        # verdicts, so a WORLD gather would wait on stages that have not
+        # received it.
+        gather = compat.tp_all_gather()
 
         def bound(
             *,
