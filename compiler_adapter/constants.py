@@ -55,6 +55,14 @@ SWAP_PAUSE_MODE = "in_place"
 ROUTE = "/compiler/hot_reload"
 
 
+# sonle5/nexus-compiler#823: what a swap's agreements span, declared on every
+# answer of ROUTE. "tp_group": SGLang's TP group, every rank its recapture
+# spans (compat.tp_all_gather, sonle5/sglang#59), so a load that fails on one
+# rank is refused on every rank. An adapter without this field agreed within
+# one attention-DP shard under local control broadcast.
+SWAP_AGREEMENT = "tp_group"
+
+
 # sonle5/nexus-compiler#643 G36 (attach.py): an external profiler attached
 # to the engine's own rank processes for a bounded time, while it decodes.
 ATTACH_ROUTE = "/compiler/attach_profiler"
