@@ -66,10 +66,14 @@ def _forward_model(scheduler, *, required: bool = True):
 def _class_forward(model):
     """The forward the loaded model's class defines, refused if not served."""
     function = inspect.getattr_static(type(model), "forward", None)
+    baseline = vars(model).get(BASELINE_FORWARD_ATTR)
+    installed = BASELINE_FORWARD_ATTR in vars(model) and isinstance(
+        baseline, _ClassDefinedForwardBaseline
+    )
     reason = (
         "the model has an instance forward override, so its served "
         "forward is not its class's; restore it first"
-        if "forward" in vars(model)
+        if "forward" in vars(model) and not installed
         else f"{type(model).__qualname__}.forward is not a Python function: "
         f"{type(function).__name__}"
         if not isinstance(function, types.FunctionType)

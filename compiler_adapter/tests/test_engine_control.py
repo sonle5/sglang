@@ -2644,9 +2644,11 @@ def test_a_restore_keeps_and_names_environment_and_path_changes(tmp_path, monkey
     ]
 
 
-def test_a_load_refused_over_a_candidate_keeps_that_candidates_reference(
-    tmp_path, monkeypatch
-):
+def test_a_load_over_a_candidate_that_left_state_fails_its_undo(tmp_path, monkeypatch):
+    """A load replaces an installed candidate, so its undo runs the
+    restore's process-state check first: one whose file left torch state
+    moved fails the undo stage, the candidate is reinstated with its
+    reference, and its restore is still checked against the boot."""
     scheduler = _weighted_scheduler(monkeypatch)
     forward, digest = _candidate(
         tmp_path, "import torch\ntorch.set_float32_matmul_precision('medium')"
@@ -2655,7 +2657,7 @@ def test_a_load_refused_over_a_candidate_keeps_that_candidates_reference(
         scheduler, tmp_path, job="candidate-b1", forward=forward, forward_sha256=digest
     )
 
-    with pytest.raises(RuntimeError, match="swap failed"):
+    with pytest.raises(RuntimeError, match="undo failed"):
         _reload(
             scheduler,
             tmp_path,
@@ -2664,8 +2666,15 @@ def test_a_load_refused_over_a_candidate_keeps_that_candidates_reference(
             forward_sha256=digest,
         )
 
-    # The refused load's undo put back the first candidate's reference, so
-    # its restore is still checked against the boot.
+    record = json.loads((tmp_path / "candidate-b2" / "a1" / "rank-0.json").read_text())
+    assert (
+        "torch float32_matmul_precision: 'highest' -> 'medium'"
+        in record["ranks_failed"]["0"]
+    )
+    assert forward_module._forward_installed(scheduler)
+
+    # The refused replacement's undo put back the first candidate's
+    # reference, so its restore is still checked against the boot.
     with pytest.raises(RuntimeError, match="swap failed"):
         _reload(scheduler, tmp_path, job="restore-A0", restore=True)
     record = json.loads((tmp_path / "restore-A0" / "a1" / "rank-0.json").read_text())
@@ -2699,6 +2708,505 @@ def test_a_load_that_leaves_parameters_unreadable_names_it_left(tmp_path, monkey
     assert record["process_state_left"] == [
         "unreadable: ZeroDivisionError('division by zero')"
     ]
+
+
+# Replacing an installed candidate in one request (sonle5/nexus-compiler#722).
+
+
+def _named_forward(root, name, source):
+    relative = f"candidates/{name}.py"
+    (root / "candidates").mkdir(exist_ok=True)
+    (root / relative).write_text(source)
+    return relative, hashlib.sha256((root / relative).read_bytes()).hexdigest()
+
+
+def _serves(name):
+    return f"def forward(self, *args, **kwargs):\n    return {name!r}\n"
+
+
+def _peer_fails_once(stage, error="RuntimeError('peer boom')"):
+    """A gather in which rank 1 reports ``error`` at ``stage`` once."""
+    failed = []
+
+    def gather(value):
+        peer = dict(value, rank=1)
+        key = (
+            "recapture"
+            if value.get("schema_version") == constants.RECAPTURE_SCHEMA
+            else value.get("stage")
+        )
+        if key == stage and not failed:
+            failed.append(key)
+            peer["error"] = error
+            if key == "recapture":
+                peer["recaptured"] = []
+        return [value, peer]
+
+    return gather
+
+
+def test_a_second_load_replaces_the_installed_candidate_in_one_request(tmp_path):
+    calls = []
+    scheduler = _scheduler(calls)
+    model = scheduler.tp_worker.model_runner.model
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    second, second_digest = _named_forward(tmp_path, "second", _serves("second"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    assert model.forward(1, 2, 3) == "first"
+    assert calls.count("recapture_decode") == 1
+
+    record = _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b1",
+        gather=_lockstep(1),
+        forward=second,
+        forward_sha256=second_digest,
+    )
+
+    assert record["status"] == "reloaded"
+    assert record["replaced"]["restored"] is True
+    assert (
+        record["replaced"]["baseline_forward_attr"] == constants.BASELINE_FORWARD_ATTR
+    )
+    assert record["forward"] == {
+        "path": second,
+        "sha256": second_digest,
+        "installed": True,
+    }
+    assert [status["stage"] for status in record["undo_group"]] == ["undo", "undo"]
+    assert [status["replaced"] for status in record["undo_group"]] == [True, True]
+    status = record["recapture_group"][0]
+    assert (
+        status["graphs_after"]["target_decode"]
+        != status["graphs_before"]["target_decode"]
+    )
+    assert model.forward(1, 2, 3) == "second"
+    # One recapture for the replacement: the undo is the restore's walk, and
+    # only the new candidate's graphs were captured.
+    assert calls.count("recapture_decode") == 2
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert restored["status"] == "reloaded"
+    assert restored["forward"]["restored"] is True
+    assert model.forward(1, 2, 3) == ("stock", 1)
+    assert calls.count("recapture_decode") == 3
+    assert "forward" not in vars(model)
+    assert not forward_module._forward_swap_active(scheduler)
+
+
+def test_a_stock_forward_load_replaces_an_installed_candidate(tmp_path):
+    """The stock null loads over an installed candidate: the class forward
+    is read while the adapter's own baseline is installed."""
+    calls = []
+    scheduler = _scheduler(calls)
+    model = scheduler.tp_worker.model_runner.model
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+
+    record = _reload(scheduler, tmp_path, job="null-1", stock_forward=True)
+
+    assert record["status"] == "reloaded"
+    assert record["replaced"]["restored"] is True
+    assert record["forward"]["path"].endswith("Model.forward")
+    assert record["forward"]["installed"] is True
+    assert model.forward.__func__ is not Model.forward
+    assert model.forward.__func__.__code__ is Model.forward.__code__
+    assert model.forward(1, 2, 3) == ("stock", 1)
+    assert calls.count("recapture_decode") == 2
+    _reload(scheduler, tmp_path, job="restore-null-1", restore=True)
+    assert "forward" not in vars(model)
+
+
+def test_a_replacement_runs_the_old_candidates_teardown_before_the_new_one_loads(
+    tmp_path, monkeypatch
+):
+    library, scheduler, forward, digest = _wrapping(tmp_path, monkeypatch, TEARDOWN)
+    model = scheduler.tp_worker.model_runner.model
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b1",
+        forward=forward,
+        forward_sha256=digest,
+    )
+    model.forward(1, 2, 3)
+    for _ in range(6):
+        Scheduler().run_batch()
+
+    second_source = (
+        "import sys\n"
+        "library = sys.modules['nexus_test_scheduler']\n"
+        "\n"
+        "\n"
+        "def forward(self, *args, **kwargs):\n"
+        "    library.second = self\n"
+        "    return 'second'\n"
+        "\n"
+        "\n"
+        "def teardown():\n"
+        "    library.seen.append('second')\n"
+    )
+    second, second_digest = _named_forward(tmp_path, "second", second_source)
+
+    record = _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b2",
+        forward=second,
+        forward_sha256=second_digest,
+    )
+    for _ in range(12):
+        Scheduler().run_batch()
+
+    assert record["status"] == "reloaded"
+    assert record["replaced"]["teardown"]["error"] is None
+    assert record["replaced"]["restored"] is True
+    assert library.seen == [True]
+    assert len(library.calls) == 6
+    assert model.forward(1, 2, 3) == "second"
+    assert "bound" not in vars(model.self_attn)
+
+    restored = _reload(scheduler, tmp_path, job="restore-A0", restore=True)
+
+    assert restored["status"] == "reloaded"
+    assert restored["teardown"]["error"] is None
+    assert library.seen == [True, "second"]
+    assert model.forward(1, 2, 3) == ("stock", 1)
+    assert not forward_module._forward_swap_active(scheduler)
+
+
+def test_a_replacement_whose_old_teardown_raises_is_refused_and_untrusted(
+    tmp_path, monkeypatch
+):
+    library, scheduler, forward, digest = _wrapping(
+        tmp_path, monkeypatch, RAISING_TEARDOWN
+    )
+    model = scheduler.tp_worker.model_runner.model
+    runner = scheduler.tp_worker.model_runner
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b1",
+        forward=forward,
+        forward_sha256=digest,
+    )
+    second, second_digest = _named_forward(tmp_path, "second", _serves("second"))
+
+    with pytest.raises(RuntimeError, match="undo failed on ranks"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b2",
+            forward=second,
+            forward_sha256=second_digest,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b2")
+    assert record["status"] == "undo failed"
+    assert record["replaced"]["teardown"]["error"] == "ValueError('half undone')"
+    assert record["teardown_left"] == "teardown() raised: ValueError('half undone')"
+    assert "teardown() raised: ValueError: half undone" in record["ranks_failed"]["0"]
+    # The new file never loaded; the old candidate's forward still serves.
+    assert "load" not in record and "rollback" not in record
+    assert runner.calls.count("recapture_decode") == 1
+    assert forward_module._forward_installed(scheduler)
+    assert model.forward(1, 2, 3) == ("stock", 1)
+
+
+def test_a_replacement_a_peer_fails_after_the_old_teardown_ran_is_untrusted(
+    tmp_path, monkeypatch
+):
+    library, scheduler, forward, digest = _wrapping(tmp_path, monkeypatch, TEARDOWN)
+    model = scheduler.tp_worker.model_runner.model
+    runner = scheduler.tp_worker.model_runner
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b1",
+        forward=forward,
+        forward_sha256=digest,
+    )
+    model.forward(1, 2, 3)
+    second, second_digest = _named_forward(tmp_path, "second", _serves("second"))
+
+    with pytest.raises(RuntimeError, match="undo failed on ranks"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b2",
+            forward=second,
+            forward_sha256=second_digest,
+            gather=_peer_fails_once("undo"),
+        )
+
+    record = _rank_record(tmp_path, "candidate-b2")
+    assert record["status"] == "undo failed"
+    assert list(record["ranks_failed"]) == ["1"]
+    assert library.seen == [True]
+    assert record["replaced"]["teardown"]["error"] is None
+    assert record["teardown_left"] == (
+        "teardown() ran, so the candidate cannot serve again"
+    )
+    assert "load" not in record and "rollback" not in record
+    assert runner.calls.count("recapture_decode") == 1
+    assert forward_module._forward_installed(scheduler)
+
+
+REPLACEMENT_FAILURE = {
+    "prepare": "prepare failed on ranks",
+    "undo": "undo failed on ranks",
+    "swap": "swap failed on ranks",
+    "recapture": "recapture failed on the rank group",
+}
+
+
+@pytest.mark.parametrize("stage", list(REPLACEMENT_FAILURE))
+@pytest.mark.parametrize("who", ["this rank", "peer", "every rank"])
+def test_a_replacement_that_fails_at_any_stage_keeps_one_forward(
+    tmp_path, monkeypatch, stage, who
+):
+    """Every stage of a replacement agrees over the rank group. A failure
+    before the undo leaves the old candidate serving; a failure after it
+    (swap or recapture) returns to the boot forward and captures its graphs
+    again on every rank, so the new file never serves the old candidate's
+    graphs."""
+    local = who != "peer"
+    scheduler = (
+        _weighted_scheduler(monkeypatch)
+        if stage == "undo" and local
+        else _scheduler([])
+    )
+    runner = scheduler.tp_worker.model_runner
+    model = runner.model
+    first_source = _serves("first")
+    if stage == "undo" and local:
+        first_source = (
+            "import torch\ntorch.set_float32_matmul_precision('medium')\n"
+            + first_source
+        )
+    first, first_digest = _named_forward(tmp_path, "first", first_source)
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    assert runner.calls.count("recapture_decode") == 1
+    first_graph = runner.decode_cuda_graph_runner
+    second_source = _serves("second")
+    if stage == "swap" and local:
+        second_source = "raise RuntimeError('built half')\n"
+    second, second_digest = _named_forward(tmp_path, "second", second_source)
+    if stage == "prepare" and local:
+        second_digest = "0" * 64
+    if stage == "recapture" and local:
+        _fails_once(runner)
+    gather = (
+        _lockstep(1)
+        if who == "every rank"
+        else None
+        if local
+        else _peer_fails_once(stage)
+    )
+
+    with pytest.raises(RuntimeError, match=REPLACEMENT_FAILURE[stage]):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b1",
+            forward=second,
+            forward_sha256=second_digest,
+            gather=gather,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b1")
+    if stage == "prepare":
+        assert record["status"] == "prepare failed"
+        assert "replaced" not in record
+        assert "load" not in record and "rollback" not in record
+        assert runner.calls.count("recapture_decode") == 1
+        assert forward_module._forward_installed(scheduler)
+        assert model.forward(1, 2, 3) == "first"
+    elif stage == "undo":
+        assert record["status"] == "undo failed"
+        assert "load" not in record and "rollback" not in record
+        assert runner.calls.count("recapture_decode") == 1
+        assert forward_module._forward_installed(scheduler)
+        assert model.forward(1, 2, 3) == "first"
+    elif stage == "swap":
+        assert record["status"] == "swap failed; rolled back"
+        assert record["replaced"]["restored"] is True
+        assert record["rollback"]["recaptured"] == ["target_decode"]
+        status = record["rollback"]["recapture_group"][0]
+        assert (
+            status["graphs_after"]["target_decode"]
+            != status["graphs_before"]["target_decode"]
+        )
+        assert runner.decode_cuda_graph_runner is not first_graph
+        assert record["forward"]["installed"] is False
+        assert runner.calls.count("recapture_decode") == 2
+        assert not forward_module._forward_swap_active(scheduler)
+        assert model.forward(1, 2, 3) == ("stock", 1)
+    else:
+        assert record["status"] == "recapture failed; rolled back"
+        assert record["replaced"]["restored"] is True
+        assert record["rollback"]["recaptured"] == ["target_decode"]
+        status = record["rollback"]["recapture_group"][0]
+        assert status["graphs_after"]["target_decode"] is not None
+        assert runner.decode_cuda_graph_runner is not first_graph
+        assert record["forward"]["installed"] is False
+        # A local capture that failed raised before capturing; its rollback
+        # and a peer's rollback of this rank captured once each.
+        assert runner.calls.count("recapture_decode") == (3 if not local else 2)
+        assert not forward_module._forward_swap_active(scheduler)
+        assert model.forward(1, 2, 3) == ("stock", 1)
+
+
+def test_a_new_candidate_that_moves_a_parameter_during_a_replacement_stops_the_engine(
+    tmp_path, monkeypatch
+):
+    """The rollback's recapture checks the layout against the boot
+    reference, which the new file moved: the engine stops rather than
+    serve the previous candidate's graphs."""
+    scheduler = _weighted_scheduler(monkeypatch)
+    monkeypatch.setitem(
+        sys.modules, "nexus_test_weights", SimpleNamespace(weight=WEIGHT)
+    )
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    moved = (
+        "import sys\n"
+        "sys.modules['nexus_test_weights'].weight.ptr = 0x2000\n" + _serves("second")
+    )
+    second, second_digest = _named_forward(tmp_path, "second", moved)
+
+    with pytest.raises(RuntimeError, match="rollback failed"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b1",
+            forward=second,
+            forward_sha256=second_digest,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b1")
+    assert record["status"] == "swap failed and its rollback failed; engine stopped"
+    assert "lm_head.weight" in record["reason"]
+    assert record["process_state_left"] == [
+        "parameter layout: 1 moved (lm_head.weight)"
+    ]
+    assert record["forward"]["installed"] is False
+
+
+def test_a_replacement_of_a_candidate_that_moved_a_parameter_fails_its_undo(
+    tmp_path, monkeypatch
+):
+    """A candidate that moves a parameter while it serves fails the
+    replacement's undo, which checks the process against the boot
+    reference: the candidate is reinstated with its reference and the new
+    file never loads."""
+    scheduler = _weighted_scheduler(monkeypatch)
+    monkeypatch.setitem(
+        sys.modules, "nexus_test_weights", SimpleNamespace(weight=WEIGHT)
+    )
+    model = scheduler.tp_worker.model_runner.model
+    first_source = (
+        "import sys\n"
+        "def forward(self, *args, **kwargs):\n"
+        "    sys.modules['nexus_test_weights'].weight.ptr = 0x2000\n"
+        "    return 'first'\n"
+    )
+    first, first_digest = _named_forward(tmp_path, "first", first_source)
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    assert model.forward(1, 2, 3) == "first"
+    second, second_digest = _named_forward(tmp_path, "second", _serves("second"))
+
+    with pytest.raises(RuntimeError, match="undo failed on ranks"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b1",
+            forward=second,
+            forward_sha256=second_digest,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b1")
+    assert record["status"] == "undo failed"
+    assert "parameter layout: 1 moved (lm_head.weight)" in record["ranks_failed"]["0"]
+    assert "load" not in record and "rollback" not in record
+    assert forward_module._forward_installed(scheduler)
+    assert forward_module._forward_swap_active(scheduler)
+
+
+def test_a_replacement_whose_new_teardown_raises_rolls_back_and_is_untrusted(
+    tmp_path, monkeypatch
+):
+    """A new file refused at the swap after defining a teardown() that
+    raises still rolls back to the boot forward's graphs, and its record
+    leaves the rank untrusted."""
+    scheduler = _scheduler([])
+    runner = scheduler.tp_worker.model_runner
+    model = runner.model
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    second_source = (
+        "def teardown():\n"
+        "    raise ValueError('half undone')\n"
+        "raise RuntimeError('built half')\n"
+    )
+    second, second_digest = _named_forward(tmp_path, "second", second_source)
+
+    with pytest.raises(RuntimeError, match="swap failed on ranks"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b1",
+            forward=second,
+            forward_sha256=second_digest,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b1")
+    assert record["status"] == "swap failed; rolled back"
+    assert record["teardown"]["error"] == "ValueError('half undone')"
+    assert record["teardown_left"] == "teardown() raised: ValueError('half undone')"
+    assert "forward exec failed" in record["ranks_failed"]["0"]
+    assert record["rollback"]["recaptured"] == ["target_decode"]
+    assert runner.calls.count("recapture_decode") == 2
+    assert not forward_module._forward_swap_active(scheduler)
+    assert model.forward(1, 2, 3) == ("stock", 1)
 
 
 def _progress_file(output_dir, rank, forward_ct, idle, paused=True):

@@ -50,6 +50,19 @@ RAISES_ON_RANK_1 = (
     "\n"
     "\n" + CANDIDATE
 )
+#: A second sentinel loaded straight over the first: 6 - 1 = 5.
+SECOND = (
+    "def forward(self, *args, **kwargs):\n"
+    "    return self._compiler_baseline_forward(*args, **kwargs) - 1\n"
+)
+SECOND_RAISES_ON_RANK_1 = (
+    "import torch.distributed\n"
+    "\n"
+    "if torch.distributed.get_rank() == 1:\n"
+    "    raise RuntimeError('rank 1 cannot load this file')\n"
+    "\n"
+    "\n" + SECOND
+)
 #: Modules SGLang's scheduler imports that its control path never calls.
 UNCALLED = ("setproctitle", "blake3", "jsonschema", "referencing")
 
@@ -318,6 +331,50 @@ def _rank(rank: int, directory: Path, scenario: str, layout: str) -> dict:
                     forward_sha256=digest,
                 )
                 seen["again"] = (out.success, out.message, graph().replay(), served())
+            elif scenario == "replace":
+                second = directory / "control" / "second.py"
+                second_digest = hashlib.sha256(second.read_bytes()).hexdigest()
+                out = rpc(
+                    job="n1",
+                    attempt="a1",
+                    forward="candidate.py",
+                    forward_sha256=digest,
+                )
+                seen["first"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(
+                    job="n2",
+                    attempt="a2",
+                    forward=second.name,
+                    forward_sha256=second_digest,
+                )
+                seen["second"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(job="n3", attempt="a3", restore=True)
+                seen["restore"] = (out.success, out.message, graph().replay(), served())
+            elif scenario == "replace_fails_on_rank_1":
+                failing = directory / "control" / "second_raises_on_rank_1.py"
+                out = rpc(
+                    job="n1",
+                    attempt="a1",
+                    forward="candidate.py",
+                    forward_sha256=digest,
+                )
+                seen["first"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(
+                    job="n2",
+                    attempt="a2",
+                    forward=failing.name,
+                    forward_sha256=hashlib.sha256(failing.read_bytes()).hexdigest(),
+                )
+                seen["refused"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(
+                    job="n3",
+                    attempt="a3",
+                    forward="candidate.py",
+                    forward_sha256=digest,
+                )
+                seen["again"] = (out.success, out.message, graph().replay(), served())
+                out = rpc(job="n4", attempt="a4", restore=True)
+                seen["restore"] = (out.success, out.message, graph().replay(), served())
         finally:
             HookRegistry.reset()
             dist.destroy_process_group()
@@ -328,6 +385,10 @@ def _two_ranks(tmp_path: Path, scenario: str, layout: str = "tp") -> list[dict]:
     (tmp_path / "control").mkdir()
     (tmp_path / "control" / "candidate.py").write_text(CANDIDATE)
     (tmp_path / "control" / "raises_on_rank_1.py").write_text(RAISES_ON_RANK_1)
+    (tmp_path / "control" / "second.py").write_text(SECOND)
+    (tmp_path / "control" / "second_raises_on_rank_1.py").write_text(
+        SECOND_RAISES_ON_RANK_1
+    )
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(PYTHON)]))
     ranks = [
         subprocess.Popen(
@@ -402,6 +463,34 @@ def test_a_file_that_fails_to_load_on_one_rank_is_refused_on_every_rank(
         assert success is False and "forward exec failed" in message, message
         assert (replayed, served) == (6.0, 6.0)
         assert seen["again"] == [True, "", 7.0, 7.0]
+
+
+@pytest.mark.parametrize("layout", ["tp", "attention_dp"])
+def test_a_second_sentinel_replaces_the_first_in_one_request(tmp_path, layout):
+    """A second sentinel loaded straight over the first changes both the
+    replayed graph and the eager forward (7 -> 5) without a restore
+    between them; the restore after it serves the boot forward (6)."""
+    for seen in _two_ranks(tmp_path, "replace", layout):
+        assert seen["first"] == [True, "", 7.0, 7.0]
+        assert seen["second"] == [True, "", 5.0, 5.0]
+        assert seen["restore"] == [True, "", 6.0, 6.0]
+
+
+@pytest.mark.parametrize("layout", ["tp", "attention_dp"])
+def test_a_replacement_that_fails_on_rank_1_rolls_back_to_the_boot_forward(
+    tmp_path, layout
+):
+    """A second sentinel whose file raises on rank 1 alone is refused on
+    every rank: the undo removed the first candidate, so both ranks
+    recapture the boot forward's graphs (6), the next load serves the
+    first candidate again (7), and its restore serves the boot forward."""
+    for seen in _two_ranks(tmp_path, "replace_fails_on_rank_1", layout):
+        assert seen["first"] == [True, "", 7.0, 7.0]
+        success, message, replayed, served = seen["refused"]
+        assert success is False and "forward exec failed" in message, message
+        assert (replayed, served) == (6.0, 6.0)
+        assert seen["again"] == [True, "", 7.0, 7.0]
+        assert seen["restore"] == [True, "", 6.0, 6.0]
 
 
 if __name__ == "__main__":

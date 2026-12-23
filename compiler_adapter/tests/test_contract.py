@@ -47,6 +47,7 @@ SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
         (constants.BASELINE_FORWARD_ATTR, "_compiler_baseline_forward"),
         (constants.RPC_METHOD, "compiler_hot_reload"),
         (constants.SWAP_AGREEMENT, "tp_group"),
+        (constants.SWAP_REPLACES, "installed"),
         (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
         (
             constants.WATCHDOG_SECONDS_ENV,
@@ -592,6 +593,7 @@ def test_a_swap_pauses_in_place_sends_one_control_request_and_continues(engine):
     assert body["resumed"] is True
     assert body["progress_gate"]["evidence"] == {"0": "forward_progress"}
     assert body["swap_agreement"] == "tp_group"  # sonle5/nexus-compiler#823
+    assert body["swap_replaces"] == "installed"  # a load replaces an installed one
     for gone in (
         "control_fanout",
         "scheduler_drain",
@@ -624,6 +626,7 @@ def test_a_failed_merged_reply_is_409_and_resumes(engine):
     assert answer.json()["message"] == "rank 1: boom"
     assert answer.json()["resumed"] is True
     assert answer.json()["swap_agreement"] == "tp_group"  # on every answer
+    assert answer.json()["swap_replaces"] == "installed"  # on every answer
     assert manager.kinds() == ["pause", "rpc", "continue"]
 
 

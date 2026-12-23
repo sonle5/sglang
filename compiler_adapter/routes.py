@@ -19,6 +19,7 @@ from .constants import (
     RPC_METHOD,
     SWAP_AGREEMENT,
     SWAP_PAUSE_MODE,
+    SWAP_REPLACES,
     UNTRUSTED_STATUS,
 )
 from .errors import ControlDeliveryError, ControlRefusal
@@ -142,6 +143,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             "success": False,
             "served_by": os.getpid(),
             "swap_agreement": SWAP_AGREEMENT,
+            "swap_replaces": SWAP_REPLACES,
         }
         status_code = 500
         tokenizer_manager = compat.global_state()().tokenizer_manager
