@@ -63,12 +63,18 @@ def _teardown_left(records: list[dict]) -> dict:
 
 def _undo_failed(records: list[dict]) -> dict:
     """By rank, why a load over an installed candidate failed its undo
-    stage (nexus-compiler#722)."""
-    return {
-        str(record.get("rank")): record.get("undo_error") or record.get("status")
-        for record in records
-        if record.get("status") == "undo failed" or record.get("undo_error")
-    }
+    stage (nexus-compiler#722). A replacement writes its ``undo_group``
+    only once every rank passed the undo, so one without it did not
+    pass, nor did one whose status says so."""
+    failed = {}
+    for record in records:
+        if "replaced" not in record:
+            continue
+        if record.get("status") == "undo failed" or "undo_group" not in record:
+            failed[str(record.get("rank"))] = record.get("undo_error") or (
+                "undo failed" if record.get("status") == "undo failed" else ""
+            )
+    return failed
 
 
 def _held_path(output_dir: Path) -> Path:
@@ -304,11 +310,6 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                     response["safe_to_resume"] = False
                     safe_to_resume = False
                     status_code = UNTRUSTED_STATUS
-                    if "error" not in response:
-                        response["error"] = "undo failed: " + "; ".join(
-                            f"rank {rank}: {reason}"
-                            for rank, reason in sorted(undo_failed.items())
-                        )
                 if reply is not None:
                     # SGLang merged every rank's answer: success only if
                     # none failed, and the distinct failures joined.
@@ -356,7 +357,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                         response["safe_to_resume"] = False
                         safe_to_resume = False
                         status_code = UNTRUSTED_STATUS
-                    if ok:
+                    if ok and not undo_failed:
                         # A reply proves the rank left the RPC method, not
                         # that every rank is stepping again. Resume, then
                         # require each rank to step before this engine is
@@ -373,6 +374,21 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                                 acknowledged_after_ns=progress_acknowledged_ns,
                                 timeout_seconds=PROGRESS_GATE_TIMEOUT_S,
                             )
+                if undo_failed and not response.get("error"):
+                    reasons = {
+                        rank: reason for rank, reason in undo_failed.items() if reason
+                    }
+                    if reasons:
+                        response["error"] = "undo failed: " + "; ".join(
+                            f"rank {rank}: {reason}"
+                            for rank, reason in sorted(reasons.items())
+                        )
+                    else:
+                        response["error"] = (
+                            reply.message
+                            if reply is not None and reply.message
+                            else "undo failed"
+                        )
         except ControlRefusal as error:
             # A clean refusal happens before any scheduler receives the
             # swap, so this is the candidate's 409 and generation resumes
