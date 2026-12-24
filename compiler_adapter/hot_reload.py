@@ -270,6 +270,11 @@ def hot_reload(
         record[f"{stage}_group"] = statuses
         if failed:
             record.update(status=f"{stage} failed", ranks_failed=failed)
+        if stage == "undo":
+            # On disk before the next file's code runs, so a crash can be
+            # told from an undo that never agreed.
+            write(path, record)
+        if failed:
             raise RuntimeError(f"{stage} failed on ranks {failed}")
         return statuses
 
@@ -357,6 +362,12 @@ def hot_reload(
                     replaced=replaced_record is not None,
                 )
             except BaseException as caught:
+                if "undo_group" not in record:
+                    record.update(
+                        status="undo failed",
+                        ranks_failed={str(rank): repr(caught)},
+                    )
+                    write(path, record)
                 unwind_replaced(caught)
                 raise
             # The group's answer, so every rank rolls back alike.

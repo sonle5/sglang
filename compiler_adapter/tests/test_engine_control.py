@@ -2684,6 +2684,76 @@ def test_a_load_over_a_candidate_that_left_state_fails_its_undo(tmp_path, monkey
     )
 
 
+def test_a_replacement_writes_its_undo_group_before_the_next_file_runs(
+    tmp_path, monkeypatch
+):
+    scheduler = _weighted_scheduler(monkeypatch)
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    record_path = tmp_path / "candidate-b1" / "a1" / "rank-0.json"
+    second_source = (
+        "import json\n"
+        "from pathlib import Path\n"
+        f"record = json.loads(Path({str(record_path)!r}).read_text())\n"
+        "assert [entry['stage'] for entry in record['undo_group']] == ['undo']\n"
+        "assert record['replaced']['restored'] is True\n" + _serves("second")
+    )
+    second, second_digest = _named_forward(tmp_path, "second", second_source)
+
+    record = _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-b1",
+        forward=second,
+        forward_sha256=second_digest,
+    )
+
+    assert record["status"] == "reloaded"
+
+
+def test_a_replacement_whose_undo_gather_dies_keeps_the_old_candidate_and_says_undo(
+    tmp_path, monkeypatch
+):
+    scheduler = _weighted_scheduler(monkeypatch)
+    model = scheduler.tp_worker.model_runner.model
+    first, first_digest = _named_forward(tmp_path, "first", _serves("first"))
+    _reload(
+        scheduler,
+        tmp_path,
+        job="candidate-a1",
+        forward=first,
+        forward_sha256=first_digest,
+    )
+    second, second_digest = _named_forward(tmp_path, "second", _serves("second"))
+
+    def dying(status):
+        if status["stage"] == "undo":
+            raise RuntimeError("the group's gather timed out")
+        return _lockstep(0)(status)
+
+    with pytest.raises(RuntimeError, match="gather timed out"):
+        _reload(
+            scheduler,
+            tmp_path,
+            job="candidate-b1",
+            forward=second,
+            forward_sha256=second_digest,
+            gather=dying,
+        )
+
+    record = _rank_record(tmp_path, "candidate-b1")
+    assert record["status"] == "undo failed"
+    assert "gather timed out" in record["ranks_failed"]["0"]
+    assert forward_module._forward_installed(scheduler)
+    assert model.forward(1, 2, 3) == "first"
+
+
 def test_a_load_that_leaves_parameters_unreadable_names_it_left(tmp_path, monkeypatch):
     scheduler = _weighted_scheduler(monkeypatch)
     monkeypatch.setitem(

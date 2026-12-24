@@ -662,6 +662,51 @@ def test_a_swap_failure_whose_undo_left_torch_state_stays_paused(engine):
     assert manager.kinds() == ["pause", "rpc"]
 
 
+def test_an_undo_failure_is_untrusted_with_refused_at_undo(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="undo failed")
+    manager.status = "undo failed"
+    manager.record_extra = {
+        "ranks_failed": {
+            "0": "RuntimeError('process state drifted: torch "
+            "float32_matmul_precision: highest -> medium')"
+        }
+    }
+    answer = _post(engine.app, {"job": "b", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["refused_at"] == "undo"
+    assert body["untrusted"] is True and body["safe_to_resume"] is False
+    assert "float32_matmul_precision" in body["error"]
+    assert manager.kinds() == ["pause", "rpc"]
+
+
+def test_an_undo_failure_without_a_rank_failure_names_its_undo_error(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="undo failed")
+    manager.status = "undo failed"
+    manager.record_extra = {"undo_error": "RuntimeError('the group gather died')"}
+    answer = _post(engine.app, {"job": "b", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["refused_at"] == "undo"
+    assert body["error"].startswith("undo failed: rank 0: ")
+    assert "gather died" in body["error"]
+
+
+def test_undo_failed_is_read_by_rank():
+    records = [
+        {"rank": 0, "status": "reloaded"},
+        {
+            "rank": 1,
+            "status": "undo failed",
+            "undo_error": "RuntimeError('torch state moved')",
+        },
+    ]
+    assert routes._undo_failed(records) == {"1": "RuntimeError('torch state moved')"}
+    assert routes._undo_failed(records[:1]) == {}
+
+
 def test_a_failed_reply_after_some_ranks_committed_stays_paused(engine):
     # Under pp>1 each stage runs its own transaction in turn and SGLang
     # folds the verdicts, so an earlier stage can commit before a later
