@@ -71,6 +71,13 @@ SWAP_AGREEMENT = "tp_group"
 SWAP_REPLACES = "installed"
 
 
+# The request field ROUTE declares when its engine can replay recorded text:
+# a request gives ``sampling_params.custom_params[REPLAY_TEXT_KEY]`` as a
+# list of token ids, committed from its first decode step on.
+REPLAYS_TEXT = "replays_text"
+REPLAY_TEXT_KEY = "replay_text"
+
+
 # sonle5/nexus-compiler#643 G36 (attach.py): an external profiler attached
 # to the engine's own rank processes for a bounded time, while it decodes.
 ATTACH_ROUTE = "/compiler/attach_profiler"

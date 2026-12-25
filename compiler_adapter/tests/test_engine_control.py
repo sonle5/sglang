@@ -34,6 +34,7 @@ from compiler_adapter import (
     progress,
     records,
     relay,
+    text_replay,
 )
 from compiler_adapter import request as request_module
 from compiler_adapter import topology as topology_module
@@ -904,7 +905,7 @@ def tp_all_gather_object(gathered, value, *, group):
     gathered[:] = [value, value]
 
 
-def _scheduler_hook(tmp_path, published=None, wait=None):
+def _scheduler_hook(tmp_path, published=None, wait=None, scheduler=None):
     """Run install()'s scheduler hook on a one-rank WORLD whose parallel
     context publishes ``published`` (by default that same WORLD); returns
     the hot_reload calls of one forward RPC."""
@@ -948,7 +949,7 @@ def _scheduler_hook(tmp_path, published=None, wait=None):
             get_tp_group=lambda: TP_GROUP
         ),
     }
-    scheduler = _scheduler([])
+    scheduler = _scheduler([]) if scheduler is None else scheduler
     scheduler.tp_cpu_group = object()
     scheduler.forward_ct = 0
     scheduler.run_batch = lambda batch: batch
@@ -999,6 +1000,39 @@ def test_a_failed_wait_still_enters_the_swap_s_gathers(tmp_path):
 
     [call] = _scheduler_hook(tmp_path, wait=wait)
     assert str(call["pre_error"]) == "launched forward failed"
+
+
+def _capable_scheduler():
+    scheduler = _scheduler([])
+    scheduler.draft_worker = SimpleNamespace(
+        _proposer=SimpleNamespace(propose=lambda *, batch, **kwargs: None),
+        _verify_executor=SimpleNamespace(
+            accept_and_finalize=lambda **kwargs: None
+        ),
+    )
+    return scheduler
+
+
+def test_the_scheduler_hook_records_no_text_replay_without_the_hook_point(tmp_path):
+    _scheduler_hook(tmp_path)
+    record = json.loads(text_replay.capability_path(tmp_path, 0).read_text())
+    assert record[constants.REPLAYS_TEXT] is None
+
+
+def test_the_scheduler_hook_installs_text_replay_and_records_its_key(tmp_path):
+    scheduler = _capable_scheduler()
+    _scheduler_hook(tmp_path, scheduler=scheduler)
+    record = json.loads(text_replay.capability_path(tmp_path, 0).read_text())
+    assert record[constants.REPLAYS_TEXT] == constants.REPLAY_TEXT_KEY
+    assert getattr(scheduler.draft_worker, "_compiler_replay_text_installed") is True
+
+
+def test_two_dp_ranks_record_text_replay_at_their_own_ranks(tmp_path):
+    for dp_rank in (0, 1):
+        published = {**_world(dp_ranks=2), "dp_size": 2, "dp_rank": dp_rank}
+        published["tp_group"] = SimpleNamespace(first_rank=0)
+        _scheduler_hook(tmp_path, published, scheduler=_capable_scheduler())
+    assert text_replay.declared_replay_key(tmp_path, 2) == constants.REPLAY_TEXT_KEY
 
 
 def test_an_error_before_the_swap_fails_prepare_and_swaps_nothing(tmp_path):

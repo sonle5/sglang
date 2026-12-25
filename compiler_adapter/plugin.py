@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import compat, pause_vote
+from . import compat, pause_vote, text_replay
 from .affinity import around_set_gpu_proc_affinity
 from .attach import mount_attach_route, start_attach_poller
 from .constants import (
@@ -118,6 +118,8 @@ def install() -> None:
         leader_rank = dp_leader_rank(parallel)
         tp_rank = int(getattr(parallel, "tp_rank", rank))
         attn_tp_rank = int(getattr(parallel, "attn_tp_rank", rank))
+        replay_key = text_replay.install(scheduler)
+        text_replay.write_capability(output_dir, rank, replay_key)
 
         # The swap's own agreements gather over SGLang's TP group, every
         # rank the recapture's collectives span, so a refusal on one rank
