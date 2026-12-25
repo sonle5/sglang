@@ -13,8 +13,11 @@ text, or past its text's end, keeps the model's own tokens.
 The control route declares the key as ``REPLAYS_TEXT`` beside
 ``swap_replaces`` only when every rank writes a capability record with the
 same key. DSpark is the speculative worker with the ``propose`` and
-``accept_and_finalize`` hook points; an engine without them declares
-nothing.
+``accept_and_finalize`` hook points; the key is installed and declared only
+when the worker forces acceptance (``_simulate_acc_len > 0``), because at
+natural acceptance the forced drafts in ``verify_ids`` would make the
+accepted length the text's, not the draft model's. An engine without the
+hook points or forced acceptance declares nothing.
 """
 
 from __future__ import annotations
@@ -89,44 +92,14 @@ def _prompt_len(req) -> int | None:
     return None
 
 
-def _batch_table(torch, reqs, device, cache):
-    texts = [_text(req) for req in reqs]
-    prompts = [_prompt_len(req) for req in reqs]
-    active = any(
-        text is not None and prompt is not None and len(text) > 1
-        for text, prompt in zip(texts, prompts)
-    )
-    if not active:
-        return None
-    key = (
-        str(torch.device(device)),
-        tuple(
-            None if text is None or prompt is None else (id(text), len(text), prompt)
-            for text, prompt in zip(texts, prompts)
-        ),
-    )
-    if cache[0] == key:
-        return cache[1]
-    width = max((len(text) for text in texts if text is not None), default=0)
-    rows = []
-    lengths = []
-    for text, prompt in zip(texts, prompts):
-        if text is None or prompt is None:
-            rows.append([0] * width)
-            lengths.append(0)
-        else:
-            rows.append(list(text) + [0] * (width - len(text)))
-            lengths.append(len(text))
-    table = torch.tensor(rows, dtype=torch.int64, device=device)
-    lengths = torch.tensor(lengths, dtype=torch.int64, device=device)
-    prompts = torch.tensor(
-        [prompt if prompt is not None else 0 for prompt in prompts],
-        dtype=torch.int64,
-        device=device,
-    )
-    built = (table, lengths, prompts, texts)
-    cache[0], cache[1] = key, built
-    return built
+def _forced_acceptance(worker) -> bool:
+    value = getattr(worker, "_simulate_acc_len", None)
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return float(value) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def install(scheduler) -> str | None:
@@ -137,6 +110,8 @@ def install(scheduler) -> str | None:
     if getattr(worker, _INSTALLED_ATTR, False):
         key = getattr(worker, _KEY_ATTR, None)
         return key if isinstance(key, str) and key else None
+    if not _forced_acceptance(worker):
+        return None
     proposer = getattr(worker, "_proposer", None)
     executor = getattr(worker, "_verify_executor", None)
     propose = getattr(proposer, "propose", None)
@@ -144,11 +119,26 @@ def install(scheduler) -> str | None:
     if not (callable(propose) and callable(finalize)):
         return None
 
-    state = {"pending": None, "cache": [None, None]}
+    state = {
+        "key": None,
+        "rows": {},
+        "some": False,
+        "table": None,
+        "prompts": None,
+        "ahead": None,
+        "pending": None,
+    }
 
     def proposing(*args, **kwargs):
         state["pending"] = None
-        made = propose(*args, **kwargs)
+        # Resolve on the class so a candidate that rebinds either hook point
+        # after install still runs inside the wrapper.
+        method = getattr(type(proposer), "propose", None)
+        made = (
+            method(proposer, *args, **kwargs)
+            if callable(method)
+            else propose(*args, **kwargs)
+        )
         draft_block = getattr(made, "draft_block", None)
         drafts = getattr(draft_block, "draft_tokens", None)
         if drafts is None or getattr(drafts, "ndim", 0) != 2:
@@ -162,35 +152,74 @@ def install(scheduler) -> str | None:
         if reqs is None:
             return made
         bs = drafts.shape[0]
-        if len(reqs) < bs:
+        if bs <= 0 or len(reqs) < bs:
             return made
         torch = compat.torch()
         device = drafts.device
-        built = _batch_table(torch, list(reqs)[:bs], device, state["cache"])
-        if built is None:
+        width = drafts.shape[1]
+        live_reqs = list(reqs)[:bs]
+        key = (device, width, tuple(map(id, live_reqs)))
+        if key != state["key"]:
+            cache = state["rows"]
+            cached = {}
+            rows = []
+            prompts = []
+            for req in live_reqs:
+                rid = id(req)
+                entry = cache.get(rid)
+                if entry is None or entry[0] is not req:
+                    prompt = _prompt_len(req)
+                    text = _text(req) if prompt is not None else None
+                    if text is not None:
+                        ids = list(text)
+                        row = torch.tensor([-1, *ids[1:], -1], dtype=torch.int64)
+                    else:
+                        row = torch.tensor([-1, -1], dtype=torch.int64)
+                    entry = (req, row, prompt)
+                cached[rid] = entry
+                rows.append(entry[1])
+                prompts.append(entry[2] - 1 if entry[2] is not None else 0)
+            some = any(row.shape[0] > 2 for row in rows)
+            state["key"] = key
+            state["rows"] = cached
+            state["some"] = some
+            if some:
+                state["table"] = torch.nn.utils.rnn.pad_sequence(
+                    rows, batch_first=True, padding_value=-1
+                ).to(device)
+                state["prompts"] = torch.tensor(
+                    prompts, dtype=torch.int64, device=device
+                )
+                state["ahead"] = torch.arange(
+                    width, dtype=torch.int64, device=device
+                )
+            else:
+                state["table"] = None
+                state["prompts"] = None
+                state["ahead"] = None
+        if not state["some"]:
             return made
-        table, lengths, prompts, _ = built
         prefix_lens = getattr(batch, "seq_lens", None)
         if prefix_lens is None:
             return made
-        if not hasattr(prefix_lens, "to"):
-            prefix_lens = torch.tensor(prefix_lens, dtype=torch.int64, device=device)
+        if hasattr(prefix_lens, "to"):
+            if prefix_lens.numel() < bs:
+                return made
+            if prefix_lens.dtype != torch.int64 or prefix_lens.device != device:
+                prefix_lens = prefix_lens.to(device=device, dtype=torch.int64)
+            next_pos = prefix_lens[:bs] - state["prompts"]
         else:
-            prefix_lens = prefix_lens.to(device=device, dtype=torch.int64)
-        if prefix_lens.numel() < bs:
-            return made
-        prefix_lens = prefix_lens[:bs]
-        next_pos = prefix_lens - prompts + 1
-        next_pos = torch.where(lengths > 1, next_pos, torch.ones_like(next_pos))
-
-        width = drafts.shape[1]
-        cols = torch.arange(width, dtype=torch.int64, device=device)
-        places = next_pos[:, None] + cols[None, :]
-        valid = (places >= 1) & (places < lengths[:, None])
-        safe = torch.where(valid, places, torch.zeros_like(places))
-        gathered = table.gather(1, safe)
-        forced = torch.where(valid, gathered.to(drafts.dtype), drafts)
-        drafts.copy_(forced)
+            values = list(prefix_lens)[:bs]
+            if len(values) < bs:
+                return made
+            next_pos = (
+                torch.tensor(values, dtype=torch.int64, device=device)
+                - state["prompts"]
+            )
+        table = state["table"]
+        places = (next_pos[:, None] + state["ahead"]).clamp_(0, table.shape[1] - 1)
+        text = table.gather(1, places)
+        torch.where(text < 0, drafts, text, out=drafts)
         verify_ids = getattr(made, "verify_ids", None)
         if (
             verify_ids is not None
@@ -199,20 +228,22 @@ def install(scheduler) -> str | None:
         ):
             fold_cols = min(width, verify_ids.shape[1] - 1)
             if fold_cols > 0:
-                verify_ids[:bs, 1 : 1 + fold_cols].copy_(
-                    forced[:, :fold_cols].to(verify_ids.dtype)
-                )
+                verify_ids[:bs, 1 : 1 + fold_cols].copy_(drafts[:, :fold_cols])
         state["pending"] = {
             "bs": bs,
             "table": table,
-            "lengths": lengths,
             "next_pos": next_pos,
             "rows": getattr(batch, "req_pool_indices", None),
         }
         return made
 
     def finalizing(*args, **kwargs):
-        accept = finalize(*args, **kwargs)
+        method = getattr(type(executor), "accept_and_finalize", None)
+        accept = (
+            method(executor, *args, **kwargs)
+            if callable(method)
+            else finalize(*args, **kwargs)
+        )
         pending = state["pending"]
         state["pending"] = None
         if pending is None or accept is None:
@@ -220,72 +251,49 @@ def install(scheduler) -> str | None:
         torch = compat.torch()
         bs = pending["bs"]
         table = pending["table"]
-        lengths = pending["lengths"]
         next_pos = pending["next_pos"]
-        device = table.device
         kept_raw = getattr(accept, "num_correct_drafts", None)
-        if kept_raw is None:
+        bonus = getattr(accept, "bonus_tokens", None)
+        if kept_raw is None or bonus is None:
             return accept
         if hasattr(kept_raw, "reshape"):
-            kept = kept_raw.reshape(-1)[:bs].to(device=device, dtype=torch.int64)
+            kept = kept_raw.reshape(-1)[:bs]
+            if kept.numel() < bs:
+                return accept
+            kept = kept.to(dtype=torch.int64)
         else:
-            kept = torch.tensor(kept_raw, dtype=torch.int64, device=device)[:bs]
-        if kept.numel() < bs:
+            values = list(kept_raw)[:bs]
+            if len(values) < bs:
+                return accept
+            kept = torch.tensor(values, dtype=torch.int64, device=table.device)
+        bonus_view = bonus.reshape(-1)
+        if bonus_view.numel() < bs:
             return accept
-
-        bonus = getattr(accept, "bonus_tokens", None)
-        forced_bonus = None
-        if bonus is not None:
-            bonus_view = bonus if bonus.ndim == 1 else bonus.reshape(-1)
-            if bonus_view.numel() >= bs:
-                bonus_cols = bonus_view[:bs]
-                bonus_places = next_pos + kept
-                bonus_valid = (bonus_places >= 1) & (bonus_places < lengths)
-                bonus_safe = torch.where(
-                    bonus_valid, bonus_places, torch.zeros_like(bonus_places)
-                )
-                bonus_text = table.gather(1, bonus_safe[:, None]).squeeze(1)
-                forced_bonus = torch.where(
-                    bonus_valid,
-                    bonus_text.to(bonus_cols.dtype),
-                    bonus_cols,
-                )
-                bonus_cols.copy_(forced_bonus)
-
+        at = kept.reshape(bs, 1)
+        places = (next_pos[:, None] + at).clamp_(0, table.shape[1] - 1)
+        text = table.gather(1, places)
+        bonus_cols = bonus_view[:bs].reshape(bs, 1)
+        torch.where(text < 0, bonus_cols, text, out=bonus_cols)
         tokens = getattr(accept, "tokens", None)
-        if tokens is not None and tokens.numel() >= bs:
-            if tokens.ndim == 1 and tokens.shape[0] >= bs:
-                row_tokens = tokens[:bs].view(bs, 1)
-            elif tokens.ndim == 2 and tokens.shape[0] >= bs:
-                row_tokens = tokens[:bs]
-            else:
-                row_tokens = None
-            if row_tokens is not None and row_tokens.shape[1] > 0:
-                cols = torch.arange(
-                    row_tokens.shape[1], dtype=torch.int64, device=row_tokens.device
-                )
-                places = next_pos[:, None] + cols[None, :]
-                committed = cols[None, :] <= kept[:, None]
-                valid = (
-                    (places >= 1)
-                    & (places < lengths[:, None])
-                    & committed
-                )
-                safe = torch.where(valid, places, torch.zeros_like(places))
-                gathered = table.gather(1, safe)
-                forced_tokens = torch.where(
-                    valid, gathered.to(row_tokens.dtype), row_tokens
-                )
-                row_tokens.copy_(forced_tokens)
-
-        output_tokens = None
-        epilogue = getattr(executor, "verify_epilogue", None)
-        relay = getattr(epilogue, "future_relay", None)
+        if (
+            tokens is not None
+            and getattr(tokens, "ndim", 0) == 2
+            and tokens.shape[0] >= bs
+            and tokens.shape[1] > 0
+        ):
+            tokens[:bs].view(bs, -1).scatter_(1, at, bonus_cols.to(tokens.dtype))
+        relay = getattr(
+            getattr(executor, "verify_epilogue", None),
+            "future_relay",
+            None,
+        )
         output_tokens = getattr(relay, "output_tokens", None)
-        if output_tokens is not None and forced_bonus is not None:
+        if output_tokens is not None:
             rows = pending.get("rows")
             if rows is None:
-                rows = torch.arange(bs, dtype=torch.int64, device=output_tokens.device)
+                rows = torch.arange(
+                    bs, dtype=torch.int64, device=output_tokens.device
+                )
             elif hasattr(rows, "numel"):
                 rows = rows[:bs].to(device=output_tokens.device, dtype=torch.int64)
             else:
@@ -293,7 +301,7 @@ def install(scheduler) -> str | None:
                     list(rows)[:bs], dtype=torch.int64, device=output_tokens.device
                 )
             if rows.numel() >= bs:
-                output_tokens[rows] = forced_bonus.to(
+                output_tokens[rows] = bonus_view[:bs].to(
                     device=output_tokens.device, dtype=output_tokens.dtype
                 )
         return accept

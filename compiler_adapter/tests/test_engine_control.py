@@ -1009,6 +1009,7 @@ def _capable_scheduler():
         _verify_executor=SimpleNamespace(
             accept_and_finalize=lambda **kwargs: None
         ),
+        _simulate_acc_len=1.0,
     )
     return scheduler
 
@@ -1017,6 +1018,15 @@ def test_the_scheduler_hook_records_no_text_replay_without_the_hook_point(tmp_pa
     _scheduler_hook(tmp_path)
     record = json.loads(text_replay.capability_path(tmp_path, 0).read_text())
     assert record[constants.REPLAYS_TEXT] is None
+
+
+def test_the_scheduler_hook_records_no_text_replay_without_forced_acceptance(tmp_path):
+    scheduler = _capable_scheduler()
+    scheduler.draft_worker._simulate_acc_len = 0.0
+    _scheduler_hook(tmp_path, scheduler=scheduler)
+    record = json.loads(text_replay.capability_path(tmp_path, 0).read_text())
+    assert record[constants.REPLAYS_TEXT] is None
+    assert not hasattr(scheduler.draft_worker, "_compiler_replay_text_installed")
 
 
 def test_the_scheduler_hook_installs_text_replay_and_records_its_key(tmp_path):

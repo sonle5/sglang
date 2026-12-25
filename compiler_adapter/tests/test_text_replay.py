@@ -1,5 +1,6 @@
 """CPU tests of recorded-text replay through DSpark's draft and accept hooks."""
 
+import random
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from compiler_adapter import constants, text_replay
 
 GAMMA = 5
 VOCAB = 50
+TAIL = VOCAB + 7
 
 
 def _req(rid, prompt_len, text=None):
@@ -23,15 +25,32 @@ def _req(rid, prompt_len, text=None):
     )
 
 
+class _Proposer:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def propose(self, *args, **kwargs):
+        return self.engine._propose(*args, **kwargs)
+
+
+class _VerifyExecutor:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def accept_and_finalize(self, *args, **kwargs):
+        return self.engine._finalize(*args, **kwargs)
+
+
 class Engine:
     """A stand-in for DSpark's proposal and verify/accept step."""
 
-    def __init__(self, seed, folded=False):
+    def __init__(self, seed, folded=False, simulate_acc_len=2.0):
         self.rng = torch.Generator().manual_seed(seed)
         self.folded = folded
         worker = SimpleNamespace(
-            _proposer=SimpleNamespace(propose=self._propose),
-            _verify_executor=SimpleNamespace(accept_and_finalize=self._finalize),
+            _proposer=_Proposer(self),
+            _verify_executor=_VerifyExecutor(self),
+            _simulate_acc_len=simulate_acc_len,
         )
         self.worker = worker
         self.key = text_replay.install(SimpleNamespace(draft_worker=worker))
@@ -61,7 +80,7 @@ class Engine:
         rows = len(prefix_lens) if bs is None else bs
         kept = torch.randint(1, 4, (rows,), generator=self.rng, dtype=torch.int64)
         bonus = torch.randint(0, VOCAB, (rows,), generator=self.rng)
-        tokens = torch.zeros((rows, GAMMA + 1), dtype=torch.int64)
+        tokens = torch.full((rows, GAMMA + 1), TAIL, dtype=torch.int64)
         source = (
             verify_ids_2d[:, 1:]
             if self.folded and verify_ids_2d is not None
@@ -123,6 +142,60 @@ def decode(engine, reqs, steps, *, req_pool_indices=None):
 
 def _text(base, length=200):
     return [base + index for index in range(length)]
+
+
+def _states(*reqs):
+    return {
+        req.rid: {
+            "text": list(
+                req.sampling_params.custom_params.get(constants.REPLAY_TEXT_KEY, [])
+            ),
+            "lens": len(req.origin_input_ids),
+            "bonus": 0,
+            "out": [0],
+        }
+        for req in reqs
+    }
+
+
+def _step_live(engine, live, states):
+    lens = torch.tensor(
+        [states[req.rid]["lens"] for req in live], dtype=torch.int64
+    )
+    bonus = torch.tensor(
+        [states[req.rid]["bonus"] for req in live], dtype=torch.int64
+    )
+    batch = SimpleNamespace(reqs=live, seq_lens=lens, bonus=bonus)
+    made = engine.worker._proposer.propose(batch=batch, device="cpu")
+    drafts = made.draft_block.draft_tokens
+    done = engine.worker._verify_executor.accept_and_finalize(
+        folded_accept=engine.folded,
+        bs=len(live),
+        verify_ids_2d=made.verify_ids,
+        draft_block=made.draft_block,
+        draft_tokens=drafts,
+        prefix_lens=lens,
+    )
+    for row, req in enumerate(live):
+        state = states[req.rid]
+        start = int(lens[row]) - len(req.origin_input_ids) + 1
+        kept = int(done.num_correct_drafts[row])
+        committed = done.tokens[row, : kept + 1].tolist()
+        for column, token in enumerate(drafts[row].tolist()):
+            position = start + column
+            if 1 <= position < len(state["text"]):
+                assert token == state["text"][position]
+            elif position >= len(state["text"]):
+                assert token < VOCAB
+        for column, token in enumerate(committed):
+            position = start + column
+            if 1 <= position < len(state["text"]):
+                assert token == state["text"][position]
+            elif position >= len(state["text"]):
+                assert token < VOCAB
+        state["out"].extend(committed)
+        state["lens"] = int(done.new_seq_lens[row])
+        state["bonus"] = int(committed[-1])
 
 
 def _check_proposals(proposals, reqs, texts):
@@ -225,6 +298,156 @@ def test_a_text_that_ends_keeps_the_model_tokens_without_wrapping(folded, length
                 assert token < VOCAB
 
 
+@pytest.mark.parametrize("folded", [False, True])
+def test_only_the_bonus_is_written_after_the_accepted_drafts(folded):
+    text = _text(1000, 80)
+    req = _req("a", 5, text)
+    engine = Engine(14, folded)
+    lens = torch.tensor([5], dtype=torch.int64)
+    batch = SimpleNamespace(
+        reqs=[req],
+        seq_lens=lens,
+        bonus=torch.zeros(1, dtype=torch.int64),
+    )
+
+    made = engine.worker._proposer.propose(batch=batch, device="cpu")
+    done = engine.worker._verify_executor.accept_and_finalize(
+        folded_accept=folded,
+        bs=1,
+        verify_ids_2d=made.verify_ids,
+        draft_block=made.draft_block,
+        draft_tokens=made.draft_block.draft_tokens,
+        prefix_lens=lens,
+    )
+
+    kept = int(done.num_correct_drafts[0])
+    assert kept < GAMMA
+    assert done.tokens[0, :kept].tolist() == text[1 : 1 + kept]
+    assert int(done.bonus_tokens[0]) == int(done.tokens[0, kept])
+    assert int(done.tokens[0, kept]) == text[1 + kept]
+    assert done.tokens[0, kept + 1 :].tolist() == [TAIL] * (GAMMA - kept)
+
+
+@pytest.mark.parametrize("folded", [False, True])
+def test_the_batch_table_rebuilds_when_its_requests_change(folded):
+    first = _req("a", 5, _text(1000, 80))
+    second = _req("b", 7, _text(2000, 60))
+    third = _req("c", 3, _text(3000, 120))
+    states = _states(first, second, third)
+    engine = Engine(13, folded)
+
+    for live in (
+        [first, second],
+        [second, first],
+        [first],
+        [first, third],
+        [third, first, second],
+    ):
+        _step_live(engine, live, states)
+
+    for req in (first, second, third):
+        state = states[req.rid]
+        assert state["out"][1:] == state["text"][1 : len(state["out"])]
+
+
+def test_each_text_is_checked_once_per_request(monkeypatch):
+    first = _req("a", 7, _text(1000, 60))
+    second = _req("b", 11, _text(2000, 60))
+    states = _states(first, second)
+    checked = []
+    original = text_replay._text
+
+    def checked_text(req):
+        checked.append(req.rid)
+        return original(req)
+
+    monkeypatch.setattr(text_replay, "_text", checked_text)
+    engine = Engine(12, folded=False)
+    for live in ([first], [first, second], [second, first], [second]):
+        _step_live(engine, live, states)
+
+    assert sorted(checked) == ["a", "b"]
+
+
+def test_an_unchanged_batch_reuses_its_table(monkeypatch):
+    texts = [_text(1000), _text(2000)]
+    reqs = [_req("a", 7, texts[0]), _req("b", 11, texts[1])]
+    builds = []
+    original = torch.nn.utils.rnn.pad_sequence
+
+    def counted(*args, **kwargs):
+        builds.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.utils.rnn, "pad_sequence", counted)
+    engine = Engine(17, folded=False)
+    out, _ = decode(engine, reqs, 20)
+
+    assert len(builds) == 1
+    for row, text in zip(out, texts):
+        assert row[1:] == text[1 : len(row)]
+
+
+def test_rebinding_either_hook_point_after_install_runs_the_candidate(monkeypatch):
+    text = _text(1000, 80)
+    req = _req("a", 5, text)
+    engine = Engine(15, folded=False)
+    calls = []
+    stock_propose = _Proposer.propose
+    stock_finalize = _VerifyExecutor.accept_and_finalize
+
+    def candidate_propose(self, *args, **kwargs):
+        calls.append("propose")
+        return stock_propose(self, *args, **kwargs)
+
+    def candidate_finalize(self, *args, **kwargs):
+        calls.append("finalize")
+        return stock_finalize(self, *args, **kwargs)
+
+    monkeypatch.setattr(_Proposer, "propose", candidate_propose)
+    monkeypatch.setattr(_VerifyExecutor, "accept_and_finalize", candidate_finalize)
+
+    out, _ = decode(engine, [req], 3)
+
+    assert calls == ["propose", "finalize"] * 3
+    assert out[0][1:] == text[1 : len(out[0])]
+
+
+@pytest.mark.parametrize("simulate", [None, 0.0, -1.0, False, "0"])
+def test_without_forced_acceptance_nothing_is_installed_or_declared(
+    tmp_path, simulate
+):
+    proposer = SimpleNamespace(propose=lambda **kwargs: None)
+    executor = SimpleNamespace(accept_and_finalize=lambda **kwargs: None)
+    worker = SimpleNamespace(
+        _proposer=proposer,
+        _verify_executor=executor,
+        _simulate_acc_len=simulate,
+    )
+    original_propose = proposer.propose
+    original_finalize = executor.accept_and_finalize
+
+    key = text_replay.install(SimpleNamespace(draft_worker=worker))
+
+    assert key is None
+    assert proposer.propose is original_propose
+    assert executor.accept_and_finalize is original_finalize
+    assert not hasattr(worker, "_compiler_replay_text_installed")
+    text_replay.write_capability(tmp_path, 0, key)
+    assert text_replay.declared_replay_key(tmp_path, 1) is None
+
+
+def test_a_worker_without_forced_acceptance_configured_declares_nothing(tmp_path):
+    worker = SimpleNamespace(
+        _proposer=SimpleNamespace(propose=lambda **kwargs: None),
+        _verify_executor=SimpleNamespace(accept_and_finalize=lambda **kwargs: None),
+    )
+    key = text_replay.install(SimpleNamespace(draft_worker=worker))
+    assert key is None
+    text_replay.write_capability(tmp_path, 0, key)
+    assert text_replay.declared_replay_key(tmp_path, 1) is None
+
+
 def test_folded_static_future_relay_receives_the_forced_bonus():
     texts = [_text(1000), _text(2000)]
     reqs = [_req("a", 7, texts[0]), _req("b", 11, texts[1])]
@@ -280,7 +503,9 @@ def test_two_ranks_install_independently_and_declare_together(tmp_path):
 
 
 def test_an_engine_without_the_hook_point_declares_nothing(tmp_path):
-    worker = SimpleNamespace(weight_update_runners=lambda: [])
+    worker = SimpleNamespace(
+        weight_update_runners=lambda: [], _simulate_acc_len=2.0
+    )
     scheduler = SimpleNamespace(draft_worker=worker)
     assert text_replay.install(scheduler) is None
     assert not hasattr(worker, "_compiler_replay_text_installed")
@@ -288,3 +513,109 @@ def test_an_engine_without_the_hook_point_declares_nothing(tmp_path):
     text_replay.write_capability(tmp_path, 0, text_replay.install(scheduler))
     assert text_replay.declared_replay_key(tmp_path, 1) is None
     assert text_replay.install(SimpleNamespace(draft_worker=None)) is None
+
+
+class _SessionProposer:
+    def __init__(self, seed):
+        self.rng = torch.Generator().manual_seed(seed)
+
+    def propose(self, *, batch, **_):
+        drafts = torch.randint(5000, 6000, (len(batch.reqs), GAMMA), generator=self.rng)
+        return SimpleNamespace(
+            draft_block=SimpleNamespace(draft_tokens=drafts),
+            verify_ids=torch.cat([batch.anchor[:, None], drafts], 1),
+        )
+
+
+class _SessionExecutor:
+    def __init__(self, seed):
+        self.rng = torch.Generator().manual_seed(seed + 1)
+        self.verify_epilogue = SimpleNamespace(
+            future_relay=SimpleNamespace(output_tokens=torch.zeros(4096, dtype=torch.int64))
+        )
+
+    def accept_and_finalize(self, *, verify_ids_2d, pool, **_):
+        rows = len(verify_ids_2d)
+        kept = torch.randint(0, GAMMA + 1, (rows,), generator=self.rng)
+        bonus = torch.randint(5000, 6000, (rows,), generator=self.rng)
+        tokens = torch.cat(
+            [verify_ids_2d[:, 1:], torch.zeros((rows, 1), dtype=torch.int64)], 1
+        ).scatter_(1, kept[:, None], bonus[:, None])
+        self.verify_epilogue.future_relay.output_tokens[pool] = bonus
+        return SimpleNamespace(
+            num_correct_drafts=kept, bonus_tokens=bonus, tokens=tokens
+        )
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_random_sessions_commit_every_text_token_and_keep_model_tokens_elsewhere(seed):
+    rng = random.Random(seed)
+    worker = SimpleNamespace(
+        _proposer=_SessionProposer(seed),
+        _verify_executor=_SessionExecutor(seed),
+        _simulate_acc_len=2.0,
+    )
+    assert text_replay.install(SimpleNamespace(draft_worker=worker)) == (
+        constants.REPLAY_TEXT_KEY
+    )
+    made, live = [], []
+
+    def new():
+        number = len(made)
+        text = (
+            None
+            if rng.random() < 0.25
+            else [number * 200 + index for index in range(rng.choice([0, 1, 2, 7, 40, 150]))]
+        )
+        made.append(
+            SimpleNamespace(
+                origin_input_ids=[1] * rng.randint(1, 30),
+                sampling_params=SimpleNamespace(
+                    custom_params=None if text is None else {constants.REPLAY_TEXT_KEY: text}
+                ),
+                text=text or [],
+                out=[4999],
+                pool=number + 1,
+            )
+        )
+        return made[-1]
+
+    for _ in range(6):
+        live.append(new())
+    for _ in range(60):
+        if rng.random() < 0.3:
+            live.pop(rng.randrange(len(live)))
+        while len(live) < 6 and rng.random() < 0.8:
+            live.insert(rng.randint(0, len(live)), new())
+        if rng.random() < 0.1:
+            rng.shuffle(live)
+        if not live:
+            continue
+        batch = SimpleNamespace(
+            reqs=list(live),
+            seq_lens=torch.tensor(
+                [len(req.origin_input_ids) + len(req.out) - 1 for req in live]
+            ),
+            anchor=torch.tensor([req.out[-1] for req in live]),
+            req_pool_indices=torch.tensor([req.pool for req in live]),
+        )
+        made_proposal = worker._proposer.propose(batch=batch, device="cpu")
+        accepted = worker._verify_executor.accept_and_finalize(
+            verify_ids_2d=made_proposal.verify_ids,
+            pool=batch.req_pool_indices,
+        )
+        relay = worker._verify_executor.verify_epilogue.future_relay.output_tokens
+        for row, req in enumerate(live):
+            req.out.extend(
+                accepted.tokens[
+                    row, : int(accepted.num_correct_drafts[row]) + 1
+                ].tolist()
+            )
+            assert int(relay[req.pool]) == req.out[-1]
+
+    for req in made:
+        for index, token in enumerate(req.out):
+            if 1 <= index < len(req.text):
+                assert token == req.text[index]
+            else:
+                assert 4999 <= token < 6000
