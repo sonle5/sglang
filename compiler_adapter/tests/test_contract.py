@@ -49,6 +49,8 @@ SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
         (constants.RPC_METHOD, "compiler_hot_reload"),
         (constants.SWAP_AGREEMENT, "tp_group"),
         (constants.SWAP_REPLACES, "installed"),
+        (constants.REPLAYS_TEXT, "replays_text"),
+        (constants.REPLAY_TEXT_KEY, "replay_text"),
         (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
         (
             constants.WATCHDOG_SECONDS_ENV,

@@ -163,6 +163,27 @@ def test_marked_requests_commit_the_recorded_text_whatever_is_sampled(folded, se
 
 
 @pytest.mark.parametrize("folded", [False, True])
+def test_replay_text_indexes_output_tokens_from_zero(folded):
+    # replay_text[i] is output token i of the request: output token 0 comes
+    # from prefill and stays the model's own, so replay_text[0] is never
+    # committed and the first decode step commits replay_text[1].
+    text = [7] + [1001 + index for index in range(19)]
+    req = _req("a", 5, text)
+    engine = Engine(10, folded)
+
+    out, proposals = decode(engine, [req], 3)
+
+    assert out[0][0] == 0  # prefill's output token, the model's own
+    assert text[0] not in out[0]
+    assert out[0][1:] == text[1 : len(out[0])]
+    first = proposals[0]
+    assert int(first["drafts"][0, 0]) == text[1]
+    if folded:
+        assert int(first["verify_ids"][0, 0]) == int(first["anchor"][0])
+        assert int(first["verify_ids"][0, 1]) == text[1]
+
+
+@pytest.mark.parametrize("folded", [False, True])
 def test_a_mixed_batch_commits_only_marked_rows(folded):
     marked = [_text(1000), _text(2000)]
     reqs = [

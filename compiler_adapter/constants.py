@@ -71,9 +71,11 @@ SWAP_AGREEMENT = "tp_group"
 SWAP_REPLACES = "installed"
 
 
-# The request field ROUTE declares when its engine can replay recorded text:
-# a request gives ``sampling_params.custom_params[REPLAY_TEXT_KEY]`` as a
-# list of token ids, committed from its first decode step on.
+# The request field ROUTE declares when its engine can replay recorded text.
+# The contract: replay_text[i] is output token i of the request. Output token 0
+# comes from prefill and stays the model's own, so replay_text[0] is never
+# committed and the first decode step commits replay_text[1]. A request gives
+# the list in sampling_params.custom_params[REPLAY_TEXT_KEY].
 REPLAYS_TEXT = "replays_text"
 REPLAY_TEXT_KEY = "replay_text"
 

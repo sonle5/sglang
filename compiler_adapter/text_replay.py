@@ -1,11 +1,14 @@
 """Recorded text for decode readings.
 
+The contract: ``replay_text[i]`` is output token i of the request. Output
+token 0 comes from prefill and stays the model's own, so ``replay_text[0]``
+is never committed and the first decode step commits ``replay_text[1]``.
+
 A request gives its text in ``sampling_params.custom_params`` under
-``REPLAY_TEXT_KEY``: a list of token ids committed from the request's first
-decode step on. The prefill output token stays the model's own; each decode
-step commits the text's next token in the drafts the target verifies and in
-the bonus token, leaving acceptance and every operation of the step alone.
-A row without a text, or past its text's end, keeps the model's own tokens.
+``REPLAY_TEXT_KEY`` as a list of token ids. Each decode step commits the
+text's next token in the drafts the target verifies and in the bonus token,
+leaving acceptance and every operation of the step alone. A row without a
+text, or past its text's end, keeps the model's own tokens.
 
 The control route declares the key as ``REPLAYS_TEXT`` beside
 ``swap_replaces`` only when every rank writes a capability record with the
