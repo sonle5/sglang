@@ -14,6 +14,7 @@ from . import compat
 from .channel import collect_ranks, read_forward_progress
 from .constants import (
     PROGRESS_GATE_TIMEOUT_S,
+    REPLAYS_TEXT,
     REPLY_TIMEOUT_S,
     ROUTE,
     RPC_METHOD,
@@ -39,6 +40,7 @@ from .relay import (
     _release_file_lock,
 )
 from .request import parse_request, parse_stock_forward
+from .text_replay import declared_replay_key
 from .watchdog import _ForwardWatchdog, _watchdog_seconds
 
 
@@ -161,6 +163,9 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             "swap_agreement": SWAP_AGREEMENT,
             "swap_replaces": SWAP_REPLACES,
         }
+        replay_key = declared_replay_key(output_dir, ranks)
+        if replay_key is not None:
+            response[REPLAYS_TEXT] = replay_key
         status_code = 500
         tokenizer_manager = compat.global_state()().tokenizer_manager
         try:

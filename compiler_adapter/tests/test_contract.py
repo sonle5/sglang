@@ -29,6 +29,7 @@ from compiler_adapter import (
     request,
     routes,
     step_plugin,
+    text_replay,
 )
 
 FORWARD = Path(__file__).parent / "fixtures" / "dsv41_r40" / "dsv41_identity_forward.py"
@@ -48,6 +49,8 @@ SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
         (constants.RPC_METHOD, "compiler_hot_reload"),
         (constants.SWAP_AGREEMENT, "tp_group"),
         (constants.SWAP_REPLACES, "installed"),
+        (constants.REPLAYS_TEXT, "replays_text"),
+        (constants.REPLAY_TEXT_KEY, "replay_text"),
         (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
         (
             constants.WATCHDOG_SECONDS_ENV,
@@ -570,7 +573,39 @@ def test_a_malformed_body_is_400(engine):
     answer = _post(engine.app, {"job": "../x", "restore": True})
     assert answer.status_code == 400
     assert "plain name" in answer.json()["error"]
+    assert "replays_text" not in answer.json()
     assert engine.tokenizer_manager.calls == []
+
+
+def test_the_route_declares_text_replay_when_every_rank_declares_it(engine, tmp_path):
+    body = _post(engine.app, {"job": "j", "stock_forward": True}).json()
+    assert "replays_text" not in body
+    text_replay.write_capability(tmp_path, 0, None)
+    body = _post(engine.app, {"job": "j", "stock_forward": True}).json()
+    assert "replays_text" not in body
+    text_replay.write_capability(tmp_path, 0, constants.REPLAY_TEXT_KEY)
+    body = _post(engine.app, {"job": "j", "stock_forward": True}).json()
+    assert body["replays_text"] == constants.REPLAY_TEXT_KEY
+    assert body["swap_replaces"] == "installed"
+
+
+def test_text_replay_is_declared_only_when_every_rank_declares_the_same_key(
+    engine, tmp_path
+):
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    _mount(app, tmp_path, 2)
+    engine.tokenizer_manager.ranks = 2
+    text_replay.write_capability(tmp_path, 0, constants.REPLAY_TEXT_KEY)
+    body = _post(app, {"job": "j", "stock_forward": True}).json()
+    assert "replays_text" not in body
+    text_replay.write_capability(tmp_path, 1, "other_key")
+    body = _post(app, {"job": "j", "stock_forward": True}).json()
+    assert "replays_text" not in body
+    text_replay.write_capability(tmp_path, 1, constants.REPLAY_TEXT_KEY)
+    body = _post(app, {"job": "j", "stock_forward": True}).json()
+    assert body["replays_text"] == constants.REPLAY_TEXT_KEY
 
 
 def test_a_swap_pauses_in_place_sends_one_control_request_and_continues(engine):
