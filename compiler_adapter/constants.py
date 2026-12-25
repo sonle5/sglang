@@ -63,6 +63,14 @@ ROUTE = "/compiler/hot_reload"
 SWAP_AGREEMENT = "tp_group"
 
 
+# What a swap replaces, declared on every answer of ROUTE. "installed": one
+# load may replace a candidate that is already installed: the same request
+# undoes it on every rank as a restore does, installs the next one and
+# captures its graphs once (hot_reload.py). An adapter without this field
+# refuses a load until the installed candidate is restored.
+SWAP_REPLACES = "installed"
+
+
 # sonle5/nexus-compiler#643 G36 (attach.py): an external profiler attached
 # to the engine's own rank processes for a bounded time, while it decodes.
 ATTACH_ROUTE = "/compiler/attach_profiler"

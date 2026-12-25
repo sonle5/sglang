@@ -19,6 +19,7 @@ from .constants import (
     RPC_METHOD,
     SWAP_AGREEMENT,
     SWAP_PAUSE_MODE,
+    SWAP_REPLACES,
     UNTRUSTED_STATUS,
 )
 from .errors import ControlDeliveryError, ControlRefusal
@@ -58,6 +59,22 @@ def _teardown_left(records: list[dict]) -> dict:
         for record in records
         if record.get("teardown_left")
     }
+
+
+def _undo_failed(records: list[dict]) -> dict:
+    """By rank, why a load over an installed candidate failed its undo
+    stage (nexus-compiler#722). A replacement writes its ``undo_group``
+    only once every rank passed the undo, so one without it did not
+    pass, nor did one whose status says so."""
+    failed = {}
+    for record in records:
+        if "replaced" not in record:
+            continue
+        if record.get("status") == "undo failed" or "undo_group" not in record:
+            failed[str(record.get("rank"))] = record.get("undo_error") or (
+                "undo failed" if record.get("status") == "undo failed" else ""
+            )
+    return failed
 
 
 def _held_path(output_dir: Path) -> Path:
@@ -142,6 +159,7 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
             "success": False,
             "served_by": os.getpid(),
             "swap_agreement": SWAP_AGREEMENT,
+            "swap_replaces": SWAP_REPLACES,
         }
         status_code = 500
         tokenizer_manager = compat.global_state()().tokenizer_manager
@@ -283,6 +301,15 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                     # failure stops the engine itself. Without a reply,
                     # safe_to_resume is already False.
                     response["safe_to_resume"] = safe_to_resume
+                undo_failed = _undo_failed(records)
+                if undo_failed:
+                    # The undo stage did not agree: the next file never ran,
+                    # and the previous candidate is not proven back.
+                    response["refused_at"] = "undo"
+                    response["untrusted"] = True
+                    response["safe_to_resume"] = False
+                    safe_to_resume = False
+                    status_code = UNTRUSTED_STATUS
                 if reply is not None:
                     # SGLang merged every rank's answer: success only if
                     # none failed, and the distinct failures joined.
@@ -298,6 +325,8 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                         )
                     )
                     status_code = 200 if ok else 409
+                    if undo_failed:
+                        status_code = UNTRUSTED_STATUS
                     left = _process_state_left(records)
                     # A rank already on its baseline swapped nothing.
                     committed = [
@@ -315,19 +344,20 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                         response["mixed_forward"] = sorted(
                             str(record.get("rank")) for record in committed
                         )
-                    if left or mixed or torn:
+                    if left or mixed or torn or undo_failed:
                         # The undo could not return torch's flags or the
-                        # parameters the candidate's file moved, some
-                        # ranks kept the candidate, or its teardown()
-                        # raised or ran in a failed restore: the previous
-                        # forward is not what serves.
+                        # parameters the candidate's file moved, did not
+                        # agree over the ranks, some ranks kept the
+                        # candidate, or its teardown() raised or ran in a
+                        # failed restore: the previous forward is not what
+                        # serves.
                         if left:
                             response["process_state_left"] = left
                         response["untrusted"] = True
                         response["safe_to_resume"] = False
                         safe_to_resume = False
                         status_code = UNTRUSTED_STATUS
-                    if ok:
+                    if ok and not undo_failed:
                         # A reply proves the rank left the RPC method, not
                         # that every rank is stepping again. Resume, then
                         # require each rank to step before this engine is
@@ -344,6 +374,21 @@ def _mount_route(app, output_dir: Path, ranks: int, *, leaders: int = 1) -> None
                                 acknowledged_after_ns=progress_acknowledged_ns,
                                 timeout_seconds=PROGRESS_GATE_TIMEOUT_S,
                             )
+                if undo_failed and not response.get("error"):
+                    reasons = {
+                        rank: reason for rank, reason in undo_failed.items() if reason
+                    }
+                    if reasons:
+                        response["error"] = "undo failed: " + "; ".join(
+                            f"rank {rank}: {reason}"
+                            for rank, reason in sorted(reasons.items())
+                        )
+                    else:
+                        response["error"] = (
+                            reply.message
+                            if reply is not None and reply.message
+                            else "undo failed"
+                        )
         except ControlRefusal as error:
             # A clean refusal happens before any scheduler receives the
             # swap, so this is the candidate's 409 and generation resumes

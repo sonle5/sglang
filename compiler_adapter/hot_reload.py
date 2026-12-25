@@ -139,9 +139,21 @@ def hot_reload(
     """Swap ``model.forward`` on every rank together, then recapture.
 
     ``gather`` returns every rank's value; ranks call it in the same
-    order. Raises on this rank when any rank refused or failed, after
-    every rank has undone its swap. Stops the engine when recapture
-    fails, since half-recaptured graphs cannot be undone.
+    order. Stages are prepared, then the installed candidate (if any) is
+    undone, then the next forward is swapped in, then the graphs are
+    recaptured; each agrees over the rank group. Raises on this rank when
+    any rank refused or failed, after every rank has undone its swap.
+    Stops the engine when recapture fails and no rollback puts a forward
+    back, since half-recaptured graphs cannot be undone.
+
+    A load replaces a candidate that is already installed in the same
+    request: the undo stage runs the same ``teardown()``, boot-state walk
+    and process-state check as a restore on every rank, the next forward
+    is installed over the boot state, and its graphs are captured once.
+    A failure after that undo puts the boot forward back and captures its
+    graphs again before the request is refused; a failed rollback stops
+    the engine, so the previous candidate's graphs never serve the next
+    file.
 
     ``stock_forward`` installs the loaded model class's own forward as the
     candidate (see :func:`_stock_forward`); ``restore`` puts the boot
@@ -202,19 +214,27 @@ def hot_reload(
     forward_prepared = None
 
     def expected_forward(stage: str):
-        installed = (
-            None
-            if stage == "prepare"
-            else True
-            if forward_prepared is not None
-            else False
-            if forward_restore
-            else None
-        )
+        if stage == "prepare":
+            installed = None
+        elif stage == "undo":
+            installed = False
+        else:
+            installed = (
+                True
+                if forward_prepared is not None
+                else False
+                if forward_restore
+                else None
+            )
         digest = None if forward_prepared is None else forward_prepared["sha256"]
         return installed, digest
 
-    def agree(stage: str, roles: tuple[str, ...], error: BaseException | None) -> list:
+    def agree(
+        stage: str,
+        roles: tuple[str, ...],
+        error: BaseException | None,
+        **extra,
+    ) -> list:
         if error is not None:
             record[f"{stage}_error"] = repr(error)
             write(path, record)
@@ -234,6 +254,7 @@ def hot_reload(
                     if record.get("forward") is None
                     else record["forward"].get("sha256")
                 ),
+                **extra,
             }
         )
         installed, digest = expected_forward(stage)
@@ -280,6 +301,78 @@ def hot_reload(
         agree("prepare", roles, error)
         started = time.perf_counter()
         undo, error, reference = [], None, None
+        undo_replaced = []
+        replaced_record = None
+        replacing = False
+
+        def unwind_replaced(failure: BaseException) -> None:
+            """Undo this rank's restore of the installed candidate, then
+            name what its teardown() left: reinstated without what teardown
+            undid, or with teardown raised, it cannot serve again."""
+            for step in reversed(undo_replaced):
+                try:
+                    step()
+                except BaseException as undo_error:
+                    _note(failure, f"undo failed: {undo_error!r}")
+            torn = (replaced_record or {}).get("teardown")
+            if torn is not None:
+                record["teardown_left"] = (
+                    f"teardown() raised: {torn['error']}"
+                    if torn["error"] is not None
+                    else "teardown() ran, so the candidate cannot serve again"
+                )
+                _note(failure, record["teardown_left"])
+
+        try:
+            if forward_prepared is not None:
+                model = _forward_model(scheduler)
+                if _forward_swap_active(scheduler):
+                    # An installed candidate is undone the way a restore
+                    # undoes it, before the next forward loads. Every rank
+                    # gathers this stage alike, with or without one.
+                    replaced_record = record["replaced"] = {}
+                    teardown = _take_teardown(model)
+                    if teardown is not None:
+                        _run_teardown(teardown, replaced_record)
+                    returned = _restore_forward(model, undo_replaced)
+                    changed, kept = returned or (None, None)
+                    replaced_record.update(
+                        restored=True,
+                        baseline_forward_attr=BASELINE_FORWARD_ATTR,
+                        boot_state_returned=changed,
+                        boot_state_kept=kept,
+                    )
+                    checked = check_restored(model, undo_replaced)
+                    _, process_kept = checked or (None, None)
+                    replaced_record["process_state_kept"] = process_kept
+            undo_error = None
+        except BaseException as caught:
+            undo_error = caught
+        if forward_prepared is not None:
+            try:
+                undone = agree(
+                    "undo",
+                    roles,
+                    undo_error,
+                    replaced=replaced_record is not None,
+                )
+            except BaseException as caught:
+                # Only an undo every rank passed writes its group on disk.
+                record.pop("undo_group", None)
+                if record.get("status") != "undo failed":
+                    record.update(
+                        status="undo failed",
+                        ranks_failed={str(rank): repr(caught)},
+                    )
+                write(path, record)
+                unwind_replaced(caught)
+                raise
+            # On disk before the next file's code runs, so a crash can be
+            # told from an undo that never agreed.
+            write(path, record)
+            # The group's answer, so every rank rolls back alike.
+            replacing = any(status.get("replaced") for status in undone)
+
         try:
             if forward_prepared is not None:
                 model = _forward_model(scheduler)
@@ -363,20 +456,15 @@ def hot_reload(
                 )
                 _note(failure, record["teardown_left"])
 
-        try:
-            agree("swap", roles, error)
-        except BaseException as caught:
-            unwind(caught)
-            raise
-        swapped = time.perf_counter()
         role_seconds = {}
         kv_pools_before = None
 
         def recapture(into: dict, installed, digest, again: bool = False) -> dict:
             """Recapture ``roles`` (``again``: once more, after a failed
-            recapture), check the KV pools against the first recapture's
-            and the layout against the reference, and gather the rank
-            group's reports into ``into``; returns the group's failures."""
+            recapture or a replacement's undo), check the KV pools against
+            the first recapture's and the layout against the reference, and
+            gather the rank group's reports into ``into``; returns the
+            group's failures."""
             nonlocal kv_pools_before
             graphs_before = _graph_ids(scheduler)
             try:
@@ -430,45 +518,17 @@ def hot_reload(
                 forward_sha256=digest,
             )
 
-        memory = record["device_memory"] = {"before": _device_memory()}
-        group_failures = recapture(record, *expected_forward("recapture"))
-        memory["after"] = _device_memory()
-        stopping = "recapture failed; engine stopped"
-        if (
-            group_failures
-            and forward_prepared is not None
-            and set(roles) <= {"target_decode", "target_verify"}
-        ):
-            # nexus-compiler#722: a load whose decode or verify recapture
-            # failed goes back to the previous forward on every rank, which
-            # is captured again, and the candidate is refused; only a
-            # rollback that fails stops the engine. A prefill recapture has
-            # no safe retry yet (sgl-project/sglang#56483), so it stops.
-            record.update(reason=repr(group_failures), ranks_failed=group_failures)
-            failure = RuntimeError(
-                f"recapture failed on the rank group: {group_failures}"
-            )
-            unwind(failure)
-            record["forward"]["installed"] = False
-            memory["failed"] = memory.pop("after")
-            rollback = record["rollback"] = {"recaptured": []}
-            rolled = time.perf_counter()
-            group_failures = recapture(rollback, False, None, again=True)
-            rollback["seconds"] = time.perf_counter() - rolled
-            memory["after"] = _device_memory()
-            if not group_failures:
-                record["status"] = "recapture failed; rolled back"
-                _note(failure, "rolled back: the previous forward serves")
-                raise failure
-            stopping = "recapture and its rollback failed; engine stopped"
-        if group_failures:
+        def stop_engine_now(stopping: str, failures: dict) -> None:
+            """Stop the engine when no forward can be put back, naming
+            every rank's reason in the record and in the raised error."""
+            nonlocal recapture_failed
             record.update(
                 status=stopping,
-                reason=repr(group_failures),
-                ranks_failed=group_failures,
+                reason=repr(failures),
+                ranks_failed=failures,
             )
             recapture_failed = True
-            failure = RuntimeError(f"{stopping}: {group_failures}")
+            failure = RuntimeError(f"{stopping}: {failures}")
             # Written before the stop: the stop signals the process that
             # owns this one, so a record left until ``finally`` races the
             # teardown it describes.
@@ -478,7 +538,7 @@ def hot_reload(
                 _note(failure, f"record write failed: {write_error!r}")
             # Every rank writes before any rank stops the parent they share.
             try:
-                gather({"stage": "recapture_failed", "rank": rank})
+                gather({"stage": "stopping", "rank": rank})
             except BaseException as barrier_error:
                 _note(failure, f"pre-stop barrier failed: {barrier_error!r}")
             record["stop"] = _stop_confirmed(
@@ -496,6 +556,77 @@ def hot_reload(
             except Exception as write_error:
                 _note(failure, f"record write failed: {write_error!r}")
             raise failure
+
+        def roll_back(
+            failure: BaseException,
+            memory: dict,
+            rolled_back: str,
+            stopped: str,
+        ) -> None:
+            """Capture the boot forward's graphs again after a replacement
+            failed past its undo: the previous candidate's graphs do not
+            serve the boot forward. Refuses the request when every rank
+            confirms the capture, and stops the engine when it does not."""
+            record["forward"]["installed"] = False
+            rollback = record["rollback"] = {"recaptured": []}
+            rolled = time.perf_counter()
+            failures = recapture(rollback, False, None, again=True)
+            rollback["seconds"] = time.perf_counter() - rolled
+            memory["after"] = _device_memory()
+            if failures:
+                stop_engine_now(stopped, failures)
+            record["status"] = rolled_back
+            _note(
+                failure,
+                "rolled back: the boot forward serves"
+                if replacing
+                else "rolled back: the previous forward serves",
+            )
+            raise failure
+
+        try:
+            agree("swap", roles, error)
+        except BaseException as caught:
+            unwind(caught)
+            if replacing:
+                # A replacement's undo removed the previous candidate; its
+                # captured graphs must not serve the boot forward.
+                memory = record["device_memory"] = {"before": _device_memory()}
+                roll_back(
+                    caught,
+                    memory,
+                    "swap failed; rolled back",
+                    "swap failed and its rollback failed; engine stopped",
+                )
+            raise
+        swapped = time.perf_counter()
+        memory = record["device_memory"] = {"before": _device_memory()}
+        group_failures = recapture(record, *expected_forward("recapture"))
+        memory["after"] = _device_memory()
+        if (
+            group_failures
+            and forward_prepared is not None
+            and set(roles) <= {"target_decode", "target_verify"}
+        ):
+            # nexus-compiler#722: a load whose decode or verify recapture
+            # failed goes back to the previous forward on every rank, which
+            # is captured again, and the candidate is refused; only a
+            # rollback that fails stops the engine. A prefill recapture has
+            # no safe retry yet (sgl-project/sglang#56483), so it stops.
+            record.update(reason=repr(group_failures), ranks_failed=group_failures)
+            failure = RuntimeError(
+                f"recapture failed on the rank group: {group_failures}"
+            )
+            unwind(failure)
+            memory["failed"] = memory.pop("after")
+            roll_back(
+                failure,
+                memory,
+                "recapture failed; rolled back",
+                "recapture and its rollback failed; engine stopped",
+            )
+        if group_failures:
+            stop_engine_now("recapture failed; engine stopped", group_failures)
         record["seconds"] = {
             "swap": swapped - started,
             "recapture": time.perf_counter() - swapped,

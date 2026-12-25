@@ -47,6 +47,7 @@ SHA = "69e051238b6bfbe37f8d779f39d52213d220d7a691006082a71f091a6a16e1c0"
         (constants.BASELINE_FORWARD_ATTR, "_compiler_baseline_forward"),
         (constants.RPC_METHOD, "compiler_hot_reload"),
         (constants.SWAP_AGREEMENT, "tp_group"),
+        (constants.SWAP_REPLACES, "installed"),
         (constants.ACTIVE_JOB_ENV, "NEXUS_COMPILER_ACTIVE_JOB"),
         (
             constants.WATCHDOG_SECONDS_ENV,
@@ -592,6 +593,7 @@ def test_a_swap_pauses_in_place_sends_one_control_request_and_continues(engine):
     assert body["resumed"] is True
     assert body["progress_gate"]["evidence"] == {"0": "forward_progress"}
     assert body["swap_agreement"] == "tp_group"  # sonle5/nexus-compiler#823
+    assert body["swap_replaces"] == "installed"  # a load replaces an installed one
     for gone in (
         "control_fanout",
         "scheduler_drain",
@@ -624,6 +626,7 @@ def test_a_failed_merged_reply_is_409_and_resumes(engine):
     assert answer.json()["message"] == "rank 1: boom"
     assert answer.json()["resumed"] is True
     assert answer.json()["swap_agreement"] == "tp_group"  # on every answer
+    assert answer.json()["swap_replaces"] == "installed"  # on every answer
     assert manager.kinds() == ["pause", "rpc", "continue"]
 
 
@@ -657,6 +660,79 @@ def test_a_swap_failure_whose_undo_left_torch_state_stays_paused(engine):
     assert answer.status_code == constants.UNTRUSTED_STATUS
     assert body["safe_to_resume"] is False and body["untrusted"] is True
     assert manager.kinds() == ["pause", "rpc"]
+
+
+def test_an_undo_failure_is_untrusted_with_refused_at_undo(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="undo failed")
+    manager.status = "undo failed"
+    manager.record_extra = {
+        "replaced": {"restored": True},
+        "ranks_failed": {
+            "0": "RuntimeError('process state drifted: torch "
+            "float32_matmul_precision: highest -> medium')"
+        },
+    }
+    answer = _post(engine.app, {"job": "b", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["refused_at"] == "undo"
+    assert body["untrusted"] is True and body["safe_to_resume"] is False
+    assert "float32_matmul_precision" in body["error"]
+    assert manager.kinds() == ["pause", "rpc"]
+
+
+def test_an_undo_failure_without_a_rank_failure_names_its_undo_error(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="undo failed")
+    manager.status = "undo failed"
+    manager.record_extra = {
+        "replaced": {"restored": True},
+        "undo_error": "RuntimeError('the group gather died')",
+    }
+    answer = _post(engine.app, {"job": "b", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["refused_at"] == "undo"
+    assert body["error"].startswith("undo failed: rank 0: ")
+    assert "gather died" in body["error"]
+
+
+def test_an_undo_gather_death_without_a_rank_failure_names_the_reply_message(engine):
+    manager = engine.tokenizer_manager
+    manager.reply = types.SimpleNamespace(success=False, message="undo")
+    manager.status = None
+    manager.record_extra = {"replaced": {"restored": True}}
+    answer = _post(engine.app, {"job": "b", "stock_forward": True})
+    body = answer.json()
+    assert answer.status_code == constants.UNTRUSTED_STATUS
+    assert body["refused_at"] == "undo"
+    assert body["untrusted"] is True and body["safe_to_resume"] is False
+    assert body["error"] == "undo"
+    assert manager.kinds() == ["pause", "rpc"]
+
+
+def test_undo_failed_is_read_by_rank():
+    records = [
+        {
+            "rank": 0,
+            "status": "reloaded",
+            "replaced": {"restored": True},
+            "undo_group": [{"stage": "undo"}],
+        },
+        {
+            "rank": 1,
+            "status": "undo failed",
+            "replaced": {"restored": True},
+            "undo_error": "RuntimeError('torch state moved')",
+        },
+        {"rank": 2, "status": None, "replaced": {"restored": True}},
+    ]
+    assert routes._undo_failed(records) == {
+        "1": "RuntimeError('torch state moved')",
+        "2": "",
+    }
+    assert routes._undo_failed(records[:1]) == {}
 
 
 def test_a_failed_reply_after_some_ranks_committed_stays_paused(engine):
