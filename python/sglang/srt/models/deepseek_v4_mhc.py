@@ -22,7 +22,7 @@ TODO: move dsv4 MHC into the same abstraction
 
 from __future__ import annotations
 
-from functools import partial
+from functools import lru_cache, partial
 from typing import Any, Callable, NamedTuple, Optional, Tuple, TypeAlias, Union
 
 import msgspec
@@ -748,6 +748,15 @@ def _compute_triplet(
     return coefficients
 
 
+@lru_cache(maxsize=1)
+def _mega_mhc_flydsl_available() -> bool:
+    try:
+        from aiter.ops.flydsl import flydsl_mega_mhc  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def _can_use_mega_mhc(cfg: HcConfig) -> bool:
     """Opt-in single-pass Mega-mHC prefill.
 
@@ -758,7 +767,12 @@ def _can_use_mega_mhc(cfg: HcConfig) -> bool:
     if not envs.SGLANG_OPT_DSV41_MEGA_MHC_PREFILL.get() or cfg.cp_prefill:
         return False
     if _is_hip:
-        return _is_gfx95_supported and cfg.mult == 4 and cfg.hidden == 5120
+        return (
+            _is_gfx95_supported
+            and cfg.mult == 4
+            and cfg.hidden == 5120
+            and _mega_mhc_flydsl_available()
+        )
     return get_platform().is_sm100
 
 

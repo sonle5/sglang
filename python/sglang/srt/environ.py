@@ -51,6 +51,24 @@ def _default_on_in_ci() -> bool:
 _frozen_reads: Optional[Dict[str, Any]] = None
 
 
+@functools.lru_cache(maxsize=1)
+def _default_dsv4_kv_layout() -> str:
+    """v41_new (token-interleaved V4.1 cache, read by gfx950's aiter opus sparse
+    attention) on gfx950; the V4 layout everywhere else. Cached: EnvField.get()
+    re-resolves a callable default on every read and this queries the device."""
+    try:
+        import torch
+
+        if torch.version.hip is not None:
+            from sglang.srt.utils.device import is_gfx95_supported
+
+            if is_gfx95_supported():
+                return "v41_new"
+    except Exception:
+        pass
+    return "v4"
+
+
 def freeze_env_reads() -> None:
     """Serve every later ``EnvField.get`` from a per-process memo.
 
@@ -1271,7 +1289,7 @@ class Envs:
     # MAX_LEN DP gather of the MoE input on HIP: write the local rows straight into the
     # aiter all-gather's registered input pool with the pad rows zeroed (one kernel),
     # in place of masked_fill on the rows plus the all-gather's own copy-in.
-    SGLANG_HIP_DP_FUSED_PAD_GATHER = EnvBool(False)
+    SGLANG_HIP_DP_FUSED_PAD_GATHER = EnvBool(True)
     # MAX_LEN DP gather + aiter MoE runner on HIP: route the gathered pad rows (zero-filled
     # before the gather) to an expert this rank masks off, so the MoE sort drops them
     # instead of piling them (bias-only router logits) onto the same few local experts.
@@ -1279,14 +1297,14 @@ class Envs:
     # MAX_LEN DP decode on HIP with SGLANG_DP_SHARED_EXPERT_LOCAL: route and MXFP8-quantize
     # the local rows before the gather, which then carries [fp8 | e8m0 | topk ids | topk
     # weights] instead of bf16; aiter fused_moe takes the pre-quantized activations.
-    SGLANG_HIP_DP_ROUTED_MXFP8_GATHER = EnvBool(False)
+    SGLANG_HIP_DP_ROUTED_MXFP8_GATHER = EnvBool(True)
     # The same routed MXFP8 gather for SUM_LEN (prefill / extend) steps on the variable-length
     # gatherv path (SGLANG_DP_USE_GATHERV); replaces SGLANG_ENABLE_DP_GATHER_FP8 for routed MoE layers.
-    SGLANG_HIP_DP_ROUTED_MXFP8_GATHER_PREFILL = EnvBool(False)
+    SGLANG_HIP_DP_ROUTED_MXFP8_GATHER_PREFILL = EnvBool(True)
     # gfx950 DeepSeek-V4.1 fused mHC boundary: run each sublayer seam (hc_post, the delayed
     # pre-collapse, the mixing stats + sinkhorn, the RMSNorm and its fp8 operand) as one
     # aiter FlyDSL Mega-mHC launch, for row counts up to MAX_ROWS.
-    SGLANG_HIP_DSV41_MEGA_MHC = EnvBool(False)
+    SGLANG_HIP_DSV41_MEGA_MHC = EnvBool(True)
     SGLANG_HIP_DSV41_MEGA_MHC_MAX_ROWS = EnvInt(2048)
     # gfx950 DeepSeek-V4 TP MoE (no EP, no a2a), 1-16384 rows: the router gate (or the fused
     # hash top-k) also MXFP8-quantizes the MoE input, and the sort places those scales, in place
@@ -2336,7 +2354,7 @@ class Envs:
     # GPU), "v41" (the SM100 FlashMLA V4.1 formats: 528 B fp8 SWA cache, fp8 or
     # fp4 compressed caches), "v41_new" (the same bytes interleaved per token, for
     # FlashMLA's 2026.09.30 kernels) or "auto" (v41 on SM100, v4 elsewhere).
-    SGLANG_DSV4_KV_LAYOUT = EnvStr("v4")
+    SGLANG_DSV4_KV_LAYOUT = EnvStr(_default_dsv4_kv_layout)
     # Compressed-cache layout under "v41": "auto" (fp4 for the fp4-rounded
     # ratio-1 / ratio-2 latents, fp8 for ratios 4 / 128), "fp8" or "fp4" for all.
     SGLANG_DSV4_COMPRESSED_KV_LAYOUT = EnvStr("auto")
@@ -2353,7 +2371,7 @@ class Envs:
     # quantized with power-of-two (ue8m0) scales. Restricted to the (N, K)
     # shapes in SGLANG_DSV4_DENSE_MXSCALE_SHAPES ("N:K,N:K"; empty = built-in
     # whitelist of shapes that win in the microbench, "all" = every shape).
-    SGLANG_DSV4_DENSE_MXSCALE = EnvBool(False)
+    SGLANG_DSV4_DENSE_MXSCALE = EnvBool(True)
     SGLANG_DSV4_DENSE_MXSCALE_SHAPES = EnvStr("")
     # FP8 unified KV decode. "auto" uses the installed AITER FlyDSL kernel, else
     # sglang's in-tree copy; "aiter" = aiter's only (asm without it); "intree" =
@@ -2374,7 +2392,7 @@ class Envs:
     SGLANG_OPT_ENGRAM_EXTEND_HASH = EnvBool(False)
     # Single-pass Mega-mHC prefill. SM100 uses DeepGEMM; gfx950 uses aiter
     # flydsl_mega_mhc (ROCm/aiter#6179). Off by default.
-    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL = EnvBool(False)
+    SGLANG_OPT_DSV41_MEGA_MHC_PREFILL = EnvBool(True)
     # Scheduler-side staging of shared host-table rows on GPUs without ATS
     # (engram_staging.py); pays off for large prefill batches.
     SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING = EnvBool(False)
@@ -2429,26 +2447,26 @@ class Envs:
     # V4.1 low-ratio prefill indexer (64-slot pages): score with aiter's OPUS MXFP4 MQA logits
     # kernel (a wave scores several rows of a request on each key tile) instead of the FlyDSL
     # prefill kernel and its schedule; the scale pools are permuted to its layout per layer.
-    SGLANG_HIP_FP4_INDEXER_OPUS_PREFILL = EnvBool(False)
+    SGLANG_HIP_FP4_INDEXER_OPUS_PREFILL = EnvBool(True)
     # Debug: also score each OPUS prefill chunk with the FlyDSL kernel and log the max difference
     # (of the row max) and NaN count inside the rows' windows; the top-k still takes OPUS's logits.
     SGLANG_DEBUG_FP4_INDEXER_OPUS = EnvBool(False)
     # V4.1 interleaved aiter_sparse attention, from MIN_TOKENS rows: the query RoPE moves from
     # the K store launch into the attention's q MXFP8 quant (q read once); bit-equal.
-    SGLANG_HIP_DSV41_Q_ROPE_QUANT = EnvBool(False)
-    SGLANG_HIP_DSV41_Q_ROPE_QUANT_MIN_TOKENS = EnvInt(4096)
+    SGLANG_HIP_DSV41_Q_ROPE_QUANT = EnvBool(True)
+    SGLANG_HIP_DSV41_Q_ROPE_QUANT_MIN_TOKENS = EnvInt(1024)
     # V4.1 ratio-1 index-K pool in aiter's row-group page-8 layout (8 consecutive 8-slot pages per
     # 64-slot page), so a candidate consumer layer scores only its published blocks.
     SGLANG_HIP_DSV41_INDEX_K_PAGE8 = EnvBool(False)
     # gfx950 shared-expert SwiGLU + MXFP8 quant (the native / aiter down_proj operand) on the
     # FlyDSL flat-chunk kernel instead of Triton, from MIN_M rows; bit-equal output.
-    SGLANG_HIP_SILU_MXFP8_FLYDSL = EnvBool(False)
+    SGLANG_HIP_SILU_MXFP8_FLYDSL = EnvBool(True)
     SGLANG_HIP_SILU_MXFP8_FLYDSL_MIN_M = EnvInt(0)
     # V4.1 prefill indexer paged top-512, from MIN_ROWS rows of at least MIN_WIDTH scores: aiter's
     # stable one-block radix top-k + a page map instead of top-k v2 (same index set a row, another
     # order). Narrower planes stay on v2, which is faster there.
-    SGLANG_HIP_DSV41_RADIX_TOPK = EnvBool(False)
-    SGLANG_HIP_DSV41_RADIX_TOPK_MIN_ROWS = EnvInt(2048)
+    SGLANG_HIP_DSV41_RADIX_TOPK = EnvBool(True)
+    SGLANG_HIP_DSV41_RADIX_TOPK_MIN_ROWS = EnvInt(512)
     SGLANG_HIP_DSV41_RADIX_TOPK_MIN_WIDTH = EnvInt(40960)
     # Debug: run both top-k paths on every radix call and log rows whose index sets differ.
     SGLANG_DEBUG_DSV41_RADIX_TOPK = EnvBool(False)

@@ -131,7 +131,12 @@ def _skip_reason(
         return None
     # SUM_LEN: every rank must reach the same verdict (it decides the collective each
     # rank issues), so only rank-uniform state may skip there.
-    if not do_shared_local:
+    if not do_shared_local and not (
+        getattr(moe, "num_fused_shared_experts", 0) > 0
+        and not getattr(moe, "is_nextn", False)
+    ):
+        # A fused shared expert runs inside the same aiter MoE call, so the
+        # gathered pre-quantized rows feed it too; no local shared expert path.
         return "shared expert not local (SGLANG_DP_SHARED_EXPERT_LOCAL)"
     if getattr(moe, "is_nextn", False):
         return None  # draft layers keep the bf16 gather, not worth a warning

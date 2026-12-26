@@ -96,13 +96,17 @@ def silu_and_mul_clamp_triton(
         and gate_up.dtype == torch.bfloat16
         and gate_up.stride(0) % 2 == 0
     ):
-        from sglang.kernels.ops.activation.silu_and_mul_clamp_mxfp8_flydsl import (
-            silu_and_mul_clamp_mxfp8_flydsl,
-            silu_and_mul_clamp_mxfp8_supported,
-        )
+        try:
+            from sglang.kernels.ops.activation.silu_and_mul_clamp_mxfp8_flydsl import (
+                silu_and_mul_clamp_mxfp8_flydsl,
+                silu_and_mul_clamp_mxfp8_supported,
+            )
 
-        if silu_and_mul_clamp_mxfp8_supported(inter_size):
-            return silu_and_mul_clamp_mxfp8_flydsl(gate_up, swiglu_limit)
+            if silu_and_mul_clamp_mxfp8_supported(inter_size):
+                return silu_and_mul_clamp_mxfp8_flydsl(gate_up, swiglu_limit)
+        except Exception:
+            # No FlyDSL (or its kernel build) here: keep the Triton route.
+            pass
     fp8_grid = fp8_grid or emit_fp8
     if fp8_grid:
         assert silu_and_mul_clamp_fp8_grid_supported(inter_size, multi_block=True), (
